@@ -1,0 +1,6 @@
+{
+  "name": "月下人狼",
+  "description": "Cloudflare・OpenRouter・NVIDIA・Google AI Studio の無料AIモデルが人狼ゲームで対決。霊媒師・妖狐・ハンター・共有者対応、戦歴ダッシュボード付き。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

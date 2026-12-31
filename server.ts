@@ -1,0 +1,1087 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+type ProviderId = 'cloudflare' | 'openrouter' | 'nvidia' | 'google';
+
+interface ModelOption {
+  id: string;
+  label: string;
+  provider: ProviderId;
+  note: string;
+  freeTier: boolean;
+}
+
+const CURATED_CLOUDFLARE_MODELS: ModelOption[] = [
+  { id: '@cf/meta/llama-3.1-8b-instruct-fast', label: 'Llama 3.1 8B Fast', provider: 'cloudflare', note: '高速・疎通確認済み', freeTier: true },
+  { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', label: 'Llama 3.3 70B Fast', provider: 'cloudflare', note: '高推論・会話向き', freeTier: true },
+  { id: '@cf/mistralai/mistral-small-3.1-24b-instruct', label: 'Mistral Small 3.1 24B', provider: 'cloudflare', note: 'バランス型・疎通確認済み', freeTier: true },
+  { id: '@cf/meta/llama-4-scout-17b-16e-instruct', label: 'Llama 4 Scout 17B', provider: 'cloudflare', note: 'MoE高速モデル', freeTier: true },
+];
+
+const CURATED_OPENROUTER_MODELS: ModelOption[] = [
+  { id: 'particle-ai/particle-1:free', label: 'Particle 1 Free', provider: 'openrouter', note: '無料・高速応答', freeTier: true },
+  { id: 'openrouter/free', label: 'OpenRouter Free Router', provider: 'openrouter', note: '無料モデルを自動選択', freeTier: true },
+  { id: 'liquid/lfm-3-1.7b:free', label: 'LFM 3 1.7B Free', provider: 'openrouter', note: '無料・軽量高速', freeTier: true },
+  { id: 'z-ai/glm-5.3:free', label: 'GLM 5.3 Free', provider: 'openrouter', note: '無料・多言語対応', freeTier: true },
+  { id: 'nvidia/nemotron-3.5-lightning:free', label: 'Nemotron 3.5 Lightning', provider: 'openrouter', note: '無料・高速推論', freeTier: true },
+  { id: 'recursive/flint-v1.1:free', label: 'Flint v1.1 Free', provider: 'openrouter', note: '無料・日本語対応', freeTier: true },
+];
+
+const CURATED_NVIDIA_MODELS: ModelOption[] = [
+  { id: 'nvidia/nemotron-3-ultra-550b-a55b', label: 'Nemotron 3 Ultra 550B', provider: 'nvidia', note: '旗艦・疎通確認済み (2.7s)', freeTier: true },
+  { id: 'qwen/qwen4-35b-a3b', label: 'Qwen 4 35B A3B', provider: 'nvidia', note: '最速・疎通確認済み (2.0s)', freeTier: true },
+  { id: 'nvidia/nemotron-3.5-super-vl-120b-a12b', label: 'Nemotron 3.5 Super 120B', provider: 'nvidia', note: '高推論・疎通確認済み (4.2s)', freeTier: true },
+  { id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', label: 'Nemotron 3 Nano Omni', provider: 'nvidia', note: '推論型・疎通確認済み (5.9s)', freeTier: true },
+];
+
+const CURATED_GOOGLE_MODELS: ModelOption[] = [
+  { id: 'gemma-4-31b-it', label: 'Gemma 4 31B', provider: 'google', note: 'AI Studio 無料枠・高推論', freeTier: true },
+  { id: 'gemma-4-26b-a4b-it', label: 'Gemma 4 26B A4B', provider: 'google', note: 'AI Studio 無料枠・高速MoE', freeTier: true },
+];
+
+const ALLOWED_PHASES = new Set([
+  'DAY_DISCUSSION',
+  'DAY_VOTE',
+  'NIGHT_SEER',
+  'NIGHT_KNIGHT',
+  'NIGHT_WEREWOLF',
+  'HUNTER_SHOT',
+]);
+
+function isValidFreeModelId(provider: ProviderId, modelId: string): boolean {
+  if (typeof modelId !== 'string' || !modelId || modelId.length > 120) return false;
+  if (!/^[a-zA-Z0-9@/_.:-]+$/.test(modelId)) return false;
+  if (modelId.includes('..') || modelId.includes('//')) return false;
+  if (provider === 'cloudflare') {
+    return modelId.startsWith('@cf/');
+  }
+  if (provider === 'nvidia') {
+    return /^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(modelId);
+  }
+  if (provider === 'google') {
+    return /^gemma-[a-zA-Z0-9._-]+$/.test(modelId);
+  }
+  return modelId === 'openrouter/free' || modelId.endsWith(':free');
+}
+
+function sanitizeSingleLine(value: unknown, maxLen: number): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/\s+/g, ' ').trim().slice(0, maxLen);
+}
+
+function looksLikeReasoningLeak(text: string): boolean {
+  const s = text.trim();
+  if (!s) return true;
+  const leakPatterns = [
+    /we need to (?:output|produce|return|generate|respond|write)\s+json/i,
+    /internal voice/i,
+    /short internal/i,
+    /targetid\s*(?:null|:|=|should)/i,
+    /we are (?:a )?(?:werewolf|madman|seer|medium|knight|hunter|mason|fox|villager)/i,
+    /role:\s*(?:人狼|狂人|占い師|霊媒師|騎士|ハンター|共有者|妖狐|村人|werewolf|madman|seer|knight)/i,
+    /need to hide (?:our |my )?identity/i,
+    /japanese characters/i,
+    /let'?s analyze/i,
+    /keys?:\s*thought/i,
+    /the user wants me to/i,
+    /my role:/i,
+    /current situation:/i,
+    /participants:/i,
+  ];
+  if (leakPatterns.some((re) => re.test(s))) return true;
+  const jpChars = (s.match(/[\u3040-\u30ff\u4e00-\u9faf]/g) ?? []).length;
+  if (s.length >= 20 && jpChars === 0) return true;
+  if (s.length >= 40 && jpChars / s.length < 0.15) return true;
+  return false;
+}
+
+function tryParseJsonObject(raw: string): Record<string, unknown> | null {
+  const cleaned = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/```json\s*/gi, '')
+    .replace(/```/g, '')
+    .trim();
+  if (!cleaned) return null;
+
+  try {
+    const direct = JSON.parse(cleaned);
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
+      return direct as Record<string, unknown>;
+    }
+  } catch {
+    // fallback to outer brace slicing
+  }
+
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start !== -1 && end > start) {
+    try {
+      const sliced = JSON.parse(cleaned.slice(start, end + 1));
+      if (sliced && typeof sliced === 'object' && !Array.isArray(sliced)) {
+        return sliced as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function extractRescuedJsonFromReasoning(reasoningText: string): string | null {
+  const parsed = tryParseJsonObject(reasoningText);
+  if (!parsed) return null;
+  const speech = sanitizeSingleLine(parsed.speech ?? parsed.message ?? parsed.reason ?? parsed.text, 260);
+  if (!speech || looksLikeReasoningLeak(speech)) return null;
+  return JSON.stringify(parsed);
+}
+
+function parseAiTurnOutput(
+  rawText: string,
+  validTargetIds: string[],
+  requiresTarget: boolean
+): { thought: string; speech: string; targetId: string | null } {
+  const cleaned = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/```json\s*/gi, '')
+    .replace(/```/g, '')
+    .trim();
+
+  const parsed = tryParseJsonObject(cleaned);
+
+  let thought = '';
+  let speech = '';
+  let rawTarget: string | null = null;
+
+  if (parsed) {
+    thought = sanitizeSingleLine(parsed.thought ?? parsed.reasoning ?? parsed.memo, 160);
+    speech = sanitizeSingleLine(parsed.speech ?? parsed.message ?? parsed.reason ?? parsed.text, 260);
+    if (typeof parsed.targetId === 'string' && parsed.targetId.trim()) {
+      rawTarget = parsed.targetId.trim();
+    } else if (typeof parsed.target === 'string' && parsed.target.trim()) {
+      rawTarget = parsed.target.trim();
+    }
+  } else {
+    if (looksLikeReasoningLeak(cleaned)) {
+      throw Object.assign(
+        new Error('AIモデルの内部思考テキスト（非JSON）が返されたため、安全のためこのターンをスキップしました。'),
+        { code: 'AI_REASONING_LEAK_BLOCKED', status: 502 }
+      );
+    }
+    speech = sanitizeSingleLine(cleaned, 220);
+  }
+
+  if (speech && looksLikeReasoningLeak(speech)) {
+    throw Object.assign(
+      new Error('AIモデルの出力に内部思考テキストが混入したため、安全のためこのターンをスキップしました。'),
+      { code: 'AI_REASONING_LEAK_BLOCKED', status: 502 }
+    );
+  }
+  if (thought && looksLikeReasoningLeak(thought)) {
+    thought = '公開情報から陣営を整理中。';
+  }
+
+  if (!speech) {
+    speech = requiresTarget
+      ? '状況を見極めた結果、この相手に票を投じます。'
+      : 'まだ情報が限られていますが、発言の矛盾に注目していきます。';
+  }
+
+  let targetId: string | null = null;
+  if (rawTarget && validTargetIds.includes(rawTarget)) {
+    targetId = rawTarget;
+  } else if (requiresTarget && validTargetIds.length > 0) {
+    const matched = validTargetIds.find((id) => cleaned.includes(id));
+    targetId = matched ?? validTargetIds[0];
+  }
+
+  return {
+    thought: thought || '公開情報から陣営を整理中。',
+    speech,
+    targetId,
+  };
+}
+
+let openrouterModelsCache: { fetchedAt: number; models: ModelOption[] } | null = null;
+const CACHE_TTL_MS = 10 * 60 * 1000;
+
+async function fetchOpenRouterFreeModels(): Promise<ModelOption[]> {
+  if (openrouterModelsCache && Date.now() - openrouterModelsCache.fetchedAt < CACHE_TTL_MS) {
+    return openrouterModelsCache.models;
+  }
+
+  try {
+    const resp = await fetch('https://openrouter.ai/api/v1/models', {
+      signal: AbortSignal.timeout(7000),
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) {
+      return CURATED_OPENROUTER_MODELS;
+    }
+    const json = (await resp.json()) as {
+      data?: Array<{
+        id?: string;
+        name?: string;
+        pricing?: { prompt?: string; completion?: string };
+      }>;
+    };
+    const freeList: ModelOption[] = [
+      {
+        id: 'openrouter/free',
+        label: 'OpenRouter Free Router',
+        provider: 'openrouter',
+        note: '無料モデルを自動選択',
+        freeTier: true,
+      },
+    ];
+
+    for (const item of json.data ?? []) {
+      const id = item.id ?? '';
+      const isZeroCost =
+        item.pricing?.prompt === '0' && item.pricing?.completion === '0';
+      if (isZeroCost && id.endsWith(':free') && isValidFreeModelId('openrouter', id)) {
+        const shortName = (item.name ?? id).replace(/\(free\)/gi, '').trim().slice(0, 34);
+        freeList.push({
+          id,
+          label: shortName || id,
+          provider: 'openrouter',
+          note: 'OpenRouter 無料枠',
+          freeTier: true,
+        });
+      }
+      if (freeList.length >= 24) break;
+    }
+
+    const result = freeList.length > 1 ? freeList : CURATED_OPENROUTER_MODELS;
+    openrouterModelsCache = { fetchedAt: Date.now(), models: result };
+    return result;
+  } catch {
+    return CURATED_OPENROUTER_MODELS;
+  }
+}
+
+let nvidiaModelsCache: { fetchedAt: number; models: ModelOption[] } | null = null;
+
+async function fetchNvidiaModels(): Promise<ModelOption[]> {
+  if (nvidiaModelsCache && Date.now() - nvidiaModelsCache.fetchedAt < CACHE_TTL_MS) {
+    return nvidiaModelsCache.models;
+  }
+  try {
+    const resp = await fetch('https://integrate.api.nvidia.com/v1/models', {
+      signal: AbortSignal.timeout(7000),
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) return CURATED_NVIDIA_MODELS;
+    const json = (await resp.json()) as { data?: Array<{ id?: string }> };
+    const blockedPattern = /embed|rerank|reward|guard|parse|ocr|whisper|asr|tts|safety|decision|bolt|gemma-3-|deplot|neva|kosmos|fuyu|vila|flux|sdxl|stable-diffusion|paligemma|molmim|diffdock|esm|alphafold|boltz|corrdiff|fourcastnet|evo2/i;
+    const preferredPattern = /nemotron|llama-3|mistral|qwen|gemma|deepseek/i;
+
+    const seen = new Set<string>(CURATED_NVIDIA_MODELS.map((m) => m.id));
+    const discovered: ModelOption[] = [...CURATED_NVIDIA_MODELS];
+
+    for (const item of json.data ?? []) {
+      const id = item.id ?? '';
+      if (!id || seen.has(id) || blockedPattern.test(id) || !preferredPattern.test(id)) continue;
+      if (!isValidFreeModelId('nvidia', id)) continue;
+      seen.add(id);
+      const shortPart = id.split('/')[1] ?? id;
+      discovered.push({
+        id,
+        label: shortPart.slice(0, 32),
+        provider: 'nvidia',
+        note: 'NVIDIA NIM 無料枠',
+        freeTier: true,
+      });
+      if (discovered.length >= 16) break;
+    }
+
+    nvidiaModelsCache = { fetchedAt: Date.now(), models: discovered };
+    return discovered;
+  } catch {
+    return CURATED_NVIDIA_MODELS;
+  }
+}
+
+function getProviderStatus() {
+  const cfToken = Boolean(process.env.CLOUDFLARE_API_TOKEN?.trim());
+  const cfAccount = Boolean(process.env.CLOUDFLARE_ACCOUNT_ID?.trim());
+  const orKey = Boolean(process.env.OPENROUTER_API_KEY?.trim());
+  const nvKey = Boolean(process.env.NVIDIA_API_KEY?.trim());
+  const gmKey = Boolean(process.env.GEMINI_API_KEY?.trim());
+  return {
+    cloudflareConfigured: cfToken && cfAccount,
+    openrouterConfigured: orKey,
+    nvidiaConfigured: nvKey,
+    googleConfigured: gmKey,
+  };
+}
+
+let cachedGeminiClient: { key: string; client: GoogleGenAI } | null = null;
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim() ?? '';
+  if (!apiKey) return null;
+  if (cachedGeminiClient && cachedGeminiClient.key === apiKey) {
+    return cachedGeminiClient.client;
+  }
+  const client = new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+  cachedGeminiClient = { key: apiKey, client };
+  return client;
+}
+
+const OPENROUTER_MIN_INTERVAL_MS = 2800;
+let lastOpenRouterCallAt = 0;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForOpenRouterSlot(): Promise<void> {
+  const now = Date.now();
+  const elapsed = now - lastOpenRouterCallAt;
+  if (elapsed < OPENROUTER_MIN_INTERVAL_MS) {
+    await sleepMs(OPENROUTER_MIN_INTERVAL_MS - elapsed);
+  }
+  lastOpenRouterCallAt = Date.now();
+}
+
+async function callCloudflareWorkersAi(
+  modelId: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<{ text: string }> {
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() ?? '';
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim() ?? '';
+  if (!accountId || !apiToken) {
+    throw Object.assign(new Error('CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN が未設定です。'), {
+      code: 'CLOUDFLARE_NOT_CONFIGURED',
+      status: 503,
+    });
+  }
+  if (!/^[a-zA-Z0-9_-]{8,64}$/.test(accountId)) {
+    throw Object.assign(new Error('CLOUDFLARE_ACCOUNT_ID の形式が正しくありません。'), {
+      code: 'INVALID_ACCOUNT_ID',
+      status: 500,
+    });
+  }
+
+  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${modelId}`;
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    signal: AbortSignal.timeout(25000),
+    headers: {
+      Authorization: `Bearer ${apiToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      max_tokens: 900,
+      temperature: 0.7,
+    }),
+  });
+
+  if (!resp.ok) {
+    const statusMsg =
+      resp.status === 403
+        ? 'Cloudflare 無料プランでこのモデルが制限されているか、トークン権限が不足しています。'
+        : resp.status === 410
+          ? '指定された Cloudflare モデルは提供終了しました。モデル編成から別のモデルを選んでください。'
+          : resp.status === 429
+            ? 'Cloudflare Workers AI の無料枠レート制限に達しました。'
+            : `Cloudflare API がエラー(${resp.status})を返しました。`;
+    throw Object.assign(new Error(statusMsg), {
+      code: `CF_HTTP_${resp.status}`,
+      status: resp.status >= 400 && resp.status < 600 ? resp.status : 502,
+    });
+  }
+
+  const data = (await resp.json()) as {
+    success?: boolean;
+    result?: {
+      response?: unknown;
+      choices?: Array<{ message?: { content?: unknown; reasoning?: unknown; reasoning_content?: unknown } }>;
+    };
+  };
+
+  const extractUpstreamText = (val: unknown): string => {
+    if (typeof val === 'string') return val.trim();
+    if (Array.isArray(val)) {
+      return val
+        .map((part) => (typeof part === 'string' ? part : typeof (part as { text?: unknown })?.text === 'string' ? (part as { text: string }).text : ''))
+        .join('')
+        .trim();
+    }
+    if (val && typeof val === 'object') {
+      return JSON.stringify(val);
+    }
+    return '';
+  };
+
+  const cfMsg = data.result?.choices?.[0]?.message;
+  const cfReasoning =
+    extractUpstreamText(cfMsg?.reasoning) || extractUpstreamText(cfMsg?.reasoning_content);
+  const text =
+    extractUpstreamText(data.result?.response) ||
+    extractUpstreamText(cfMsg?.content) ||
+    (cfReasoning ? extractRescuedJsonFromReasoning(cfReasoning) ?? '' : '');
+
+  if (!text) {
+    throw Object.assign(
+      new Error(
+        cfReasoning
+          ? 'Cloudflare モデルが思考途中で出力上限に達したため、このターンを見送りました。'
+          : `Cloudflare API から空の応答が返されました (keys: ${Object.keys(data.result ?? {}).join(',') || 'none'})。`
+      ),
+      {
+        code: cfReasoning ? 'CF_REASONING_TRUNCATED' : 'CF_EMPTY_RESPONSE',
+        status: 502,
+      }
+    );
+  }
+
+  return { text };
+}
+
+async function callOpenRouterOnce(
+  modelId: string,
+  systemPrompt: string,
+  userPrompt: string,
+  timeoutMs: number
+): Promise<{ text: string; usedModel: string }> {
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim() ?? '';
+  if (!apiKey) {
+    throw Object.assign(new Error('OPENROUTER_API_KEY が未設定です。'), {
+      code: 'OPENROUTER_NOT_CONFIGURED',
+      status: 503,
+    });
+  }
+
+  const appUrl = process.env.APP_URL?.trim() || 'http://localhost:3000';
+  const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': appUrl,
+      'X-Title': 'Gekka Werewolf AI Arena',
+    },
+    body: JSON.stringify({
+      model: modelId,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      max_tokens: 2800,
+      temperature: 0.75,
+    }),
+  });
+
+  if (!resp.ok) {
+    const retryAfterSec = Number(resp.headers.get('retry-after') ?? '');
+    const statusMsg =
+      resp.status === 429
+        ? 'OpenRouter 無料モデルのレート制限（20回/分または日次上限）に達しました。少し待つか別モデルを選んでください。'
+        : resp.status === 404
+          ? '指定された OpenRouter 無料モデルは現在利用できません。openrouter/free など別モデルをお試しください。'
+          : `OpenRouter API がエラー(${resp.status})を返しました。`;
+    throw Object.assign(new Error(statusMsg), {
+      code: `OR_HTTP_${resp.status}`,
+      status: resp.status >= 400 && resp.status < 600 ? resp.status : 502,
+      retryAfterMs: Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? Math.min(4000, retryAfterSec * 1000) : 0,
+    });
+  }
+
+  const data = (await resp.json()) as {
+    model?: string;
+    choices?: Array<{
+      finish_reason?: string | null;
+      message?: { content?: unknown; reasoning?: unknown; reasoning_content?: unknown };
+    }>;
+  };
+  const msg = data.choices?.[0]?.message;
+  const extractContent = (val: unknown): string => {
+    if (typeof val === 'string') return val.trim();
+    if (Array.isArray(val)) {
+      return val
+        .map((part) => (typeof part === 'string' ? part : typeof (part as { text?: unknown })?.text === 'string' ? (part as { text: string }).text : ''))
+        .join('')
+        .trim();
+    }
+    if (val && typeof val === 'object') return JSON.stringify(val);
+    return '';
+  };
+
+  const orReasoning =
+    extractContent(msg?.reasoning_content) || extractContent(msg?.reasoning);
+  const text =
+    extractContent(msg?.content) ||
+    (orReasoning ? extractRescuedJsonFromReasoning(orReasoning) ?? '' : '');
+
+  if (!text) {
+    const info = `model=${data.model ?? modelId}, finish=${data.choices?.[0]?.finish_reason ?? 'unknown'}`;
+    throw Object.assign(
+      new Error(
+        orReasoning
+          ? `OpenRouter モデルが思考途中で出力上限に達したため、このターンを見送りました (${info})。`
+          : `OpenRouter API から空の応答が返されました (${info})。`
+      ),
+      {
+        code: orReasoning ? 'OR_REASONING_TRUNCATED' : 'OR_EMPTY_RESPONSE',
+        status: 502,
+      }
+    );
+  }
+
+  return { text, usedModel: data.model ?? modelId };
+}
+
+async function callOpenRouter(
+  modelId: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<{ text: string; usedModel?: string }> {
+  await waitForOpenRouterSlot();
+  try {
+    return await callOpenRouterOnce(modelId, systemPrompt, userPrompt, 16000);
+  } catch (err) {
+    const e = err as Error & { code?: string; status?: number; retryAfterMs?: number };
+    const isRetryable =
+      e.name === 'TimeoutError' ||
+      e.name === 'AbortError' ||
+      e.status === 429 ||
+      e.status === 502 ||
+      e.status === 503 ||
+      e.status === 404;
+    if (!isRetryable) {
+      throw err;
+    }
+    if (e.status === 429) {
+      await sleepMs(e.retryAfterMs && e.retryAfterMs > 0 ? e.retryAfterMs : 1500);
+    }
+    const fallbackModel =
+      modelId === 'openrouter/free'
+        ? 'particle-ai/particle-1:free'
+        : modelId === 'particle-ai/particle-1:free'
+          ? 'liquid/lfm-3-1.7b:free'
+          : 'openrouter/free';
+    await waitForOpenRouterSlot();
+    return await callOpenRouterOnce(fallbackModel, systemPrompt, userPrompt, 18000);
+  }
+}
+
+async function callGoogleAiStudio(
+  modelId: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<{ text: string; usedModel?: string }> {
+  const client = getGeminiClient();
+  if (!client) {
+    throw Object.assign(new Error('GEMINI_API_KEY が未設定です。'), {
+      code: 'GOOGLE_NOT_CONFIGURED',
+      status: 503,
+    });
+  }
+
+  const interaction = await client.interactions.create({
+    model: modelId,
+    system_instruction: systemPrompt,
+    input: userPrompt,
+    store: false,
+  });
+
+  const text = (interaction.output_text ?? '').trim();
+  if (!text) {
+    throw Object.assign(new Error(`Google AI Studio API から空の応答が返されました (model=${modelId})。`), {
+      code: 'GM_EMPTY_RESPONSE',
+      status: 502,
+    });
+  }
+  return { text, usedModel: modelId };
+}
+
+async function callNvidiaNimOnce(
+  modelId: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<{ text: string; usedModel?: string }> {
+  const apiKey = process.env.NVIDIA_API_KEY?.trim() ?? '';
+  if (!apiKey) {
+    throw Object.assign(new Error('NVIDIA_API_KEY が未設定です。'), {
+      code: 'NVIDIA_NOT_CONFIGURED',
+      status: 503,
+    });
+  }
+
+  const resp = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+    method: 'POST',
+    signal: AbortSignal.timeout(28000),
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: modelId,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      max_tokens: 2800,
+      temperature: 0.7,
+      stream: false,
+    }),
+  });
+
+  if (!resp.ok) {
+    const statusMsg =
+      resp.status === 401 || resp.status === 403
+        ? 'NVIDIA_API_KEY が無効か、このモデルの利用権限がありません。'
+        : resp.status === 404 || resp.status === 410
+          ? '指定された NVIDIA モデルは提供終了または現在利用できません。モデル編成から別モデルをお試しください。'
+          : resp.status === 429
+            ? 'NVIDIA NIM の無料枠レート制限に達しました。少し待ってから再試行してください。'
+            : `NVIDIA API がエラー(${resp.status})を返しました。`;
+    throw Object.assign(new Error(statusMsg), {
+      code: `NV_HTTP_${resp.status}`,
+      status: resp.status >= 400 && resp.status < 600 ? resp.status : 502,
+    });
+  }
+
+  const data = (await resp.json()) as {
+    model?: string;
+    choices?: Array<{
+      finish_reason?: string | null;
+      message?: { content?: unknown; reasoning?: unknown; reasoning_content?: unknown };
+    }>;
+  };
+  const msg = data.choices?.[0]?.message;
+  const extractContent = (val: unknown): string => {
+    if (typeof val === 'string') return val.trim();
+    if (Array.isArray(val)) {
+      return val
+        .map((part) => (typeof part === 'string' ? part : typeof (part as { text?: unknown })?.text === 'string' ? (part as { text: string }).text : ''))
+        .join('')
+        .trim();
+    }
+    if (val && typeof val === 'object') return JSON.stringify(val);
+    return '';
+  };
+
+  const nvReasoning =
+    extractContent(msg?.reasoning_content) || extractContent(msg?.reasoning);
+  const text =
+    extractContent(msg?.content) ||
+    (nvReasoning ? extractRescuedJsonFromReasoning(nvReasoning) ?? '' : '');
+
+  if (!text) {
+    throw Object.assign(
+      new Error(
+        nvReasoning
+          ? `NVIDIA モデルが思考途中で出力上限に達したため、このターンを見送りました (model=${data.model ?? modelId})。`
+          : `NVIDIA API から空の応答が返されました (model=${data.model ?? modelId})。`
+      ),
+      {
+        code: nvReasoning ? 'NV_REASONING_TRUNCATED' : 'NV_EMPTY_RESPONSE',
+        status: 502,
+      }
+    );
+  }
+
+  return { text, usedModel: data.model ?? modelId };
+}
+
+async function callNvidiaNim(
+  modelId: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<{ text: string; usedModel?: string }> {
+  try {
+    return await callNvidiaNimOnce(modelId, systemPrompt, userPrompt);
+  } catch (err) {
+    const e = err as Error & { code?: string };
+    if (e.code !== 'NV_REASONING_TRUNCATED') {
+      throw err;
+    }
+    // Retry once asking the reasoning model to keep internal thought ultra-brief and output Japanese JSON directly
+    return await callNvidiaNimOnce(
+      modelId,
+      `${systemPrompt}\n重要: 内部思考は最小限（1〜2行）にとどめ、直ちに有効な日本語JSONのみを出力してください。`,
+      `${userPrompt}\n\n※前置き・英語の考察なしに、JSONのみを返してください。`
+    );
+  }
+}
+
+const MATCHES_DATA_DIR = path.resolve(__dirname, 'data');
+const MATCHES_FILE_PATH = path.resolve(MATCHES_DATA_DIR, 'matches.json');
+const MAX_SERVER_MATCHES = 200;
+const ALLOWED_MODES = new Set([
+  'all_versus',
+  'tri_versus',
+  'versus',
+  'cloudflare_only',
+  'openrouter_only',
+  'nvidia_only',
+  'google_only',
+]);
+const ALLOWED_PRESETS = new Set([
+  'standard6',
+  'fox6',
+  'all8',
+  'std9',
+  'full9',
+  'fox10',
+  'std12',
+  'fox12',
+]);
+const ALLOWED_ROLES = new Set([
+  'werewolf',
+  'madman',
+  'seer',
+  'medium',
+  'knight',
+  'hunter',
+  'mason',
+  'fox',
+  'villager',
+]);
+const ALLOWED_LOG_CATEGORIES = new Set(['discussion', 'vote', 'night', 'system']);
+
+function loadServerMatches(): Array<Record<string, unknown>> {
+  try {
+    if (!fs.existsSync(MATCHES_FILE_PATH)) return [];
+    const raw = fs.readFileSync(MATCHES_FILE_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeServerMatches(entries: Array<Record<string, unknown>>): void {
+  fs.mkdirSync(MATCHES_DATA_DIR, { recursive: true });
+  const target = MATCHES_FILE_PATH;
+  if (!target.startsWith(MATCHES_DATA_DIR + path.sep)) {
+    throw new Error('Invalid storage path.');
+  }
+  const tmpPath = `${target}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(entries.slice(0, MAX_SERVER_MATCHES), null, 2), 'utf-8');
+  fs.renameSync(tmpPath, target);
+}
+
+function validateMatchEntry(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+
+  if (typeof obj.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(obj.id)) return null;
+  if (obj.source !== 'live' && obj.source !== 'replay') return null;
+  if (typeof obj.matchMode !== 'string' || !ALLOWED_MODES.has(obj.matchMode)) return null;
+  if (obj.winner !== 'village' && obj.winner !== 'werewolf' && obj.winner !== 'fox') return null;
+  if (typeof obj.totalDays !== 'number' || !Number.isFinite(obj.totalDays) || obj.totalDays < 1 || obj.totalDays > 30) return null;
+  if (typeof obj.startedAt !== 'number' || !Number.isFinite(obj.startedAt)) return null;
+  if (typeof obj.endedAt !== 'number' || !Number.isFinite(obj.endedAt)) return null;
+
+  if (!Array.isArray(obj.players) || obj.players.length < 6 || obj.players.length > 12) return null;
+  const sanitizedPlayers = [];
+  for (const pRaw of obj.players) {
+    if (!pRaw || typeof pRaw !== 'object') return null;
+    const p = pRaw as Record<string, unknown>;
+    if (typeof p.id !== 'string' || !/^[a-zA-Z0-9_-]{1,16}$/.test(p.id)) return null;
+    if (typeof p.name !== 'string' || !p.name.trim()) return null;
+    if (p.provider !== 'cloudflare' && p.provider !== 'openrouter' && p.provider !== 'nvidia' && p.provider !== 'google') return null;
+    if (typeof p.modelId !== 'string' || !isValidFreeModelId(p.provider, p.modelId)) return null;
+    if (typeof p.modelLabel !== 'string' || !p.modelLabel.trim()) return null;
+    if (typeof p.role !== 'string' || !ALLOWED_ROLES.has(p.role)) return null;
+    if (typeof p.alive !== 'boolean') return null;
+    const deathDay =
+      typeof p.deathDay === 'number' && Number.isFinite(p.deathDay) ? p.deathDay : null;
+    const deathCause =
+      p.deathCause === 'exiled' ||
+      p.deathCause === 'attacked' ||
+      p.deathCause === 'cursed' ||
+      p.deathCause === 'shot'
+        ? p.deathCause
+        : null;
+    sanitizedPlayers.push({
+      id: p.id,
+      name: p.name.trim().slice(0, 24),
+      provider: p.provider,
+      modelId: p.modelId,
+      modelLabel: p.modelLabel.trim().slice(0, 60),
+      role: p.role,
+      alive: p.alive,
+      deathDay,
+      deathCause,
+    });
+  }
+
+  if (!Array.isArray(obj.logs) || obj.logs.length > 320) return null;
+  const sanitizedLogs = [];
+  for (const lRaw of obj.logs) {
+    if (!lRaw || typeof lRaw !== 'object') return null;
+    const l = lRaw as Record<string, unknown>;
+    if (typeof l.id !== 'string' || !/^[a-zA-Z0-9_-]{1,32}$/.test(l.id)) return null;
+    if (typeof l.seq !== 'number' || !Number.isFinite(l.seq)) return null;
+    if (typeof l.day !== 'number' || !Number.isFinite(l.day)) return null;
+    if (typeof l.phase !== 'string' || l.phase.length > 32) return null;
+    if (typeof l.category !== 'string' || !ALLOWED_LOG_CATEGORIES.has(l.category)) return null;
+    if (l.visibility !== 'public' && l.visibility !== 'secret') return null;
+    if (typeof l.title !== 'string' || typeof l.text !== 'string') return null;
+    if (typeof l.timestamp !== 'number' || !Number.isFinite(l.timestamp)) return null;
+
+    const rawMeta = l.meta && typeof l.meta === 'object' ? (l.meta as Record<string, unknown>) : null;
+    const sanitizedMeta: Record<string, string> = {};
+    if (rawMeta) {
+      if (rawMeta.voteResult === 'exiled' || rawMeta.voteResult === 'tie_break') {
+        sanitizedMeta.voteResult = rawMeta.voteResult;
+      }
+      if (
+        rawMeta.nightResult === 'killed' ||
+        rawMeta.nightResult === 'guarded' ||
+        rawMeta.nightResult === 'cursed' ||
+        rawMeta.nightResult === 'inspected_wolf' ||
+        rawMeta.nightResult === 'inspected_human'
+      ) {
+        sanitizedMeta.nightResult = rawMeta.nightResult;
+      }
+      if (rawMeta.winner === 'village' || rawMeta.winner === 'werewolf' || rawMeta.winner === 'fox') {
+        sanitizedMeta.winner = rawMeta.winner;
+      }
+      if (rawMeta.skipped === true) {
+        sanitizedMeta.skipped = 'true';
+      }
+    }
+
+    const provider =
+      l.provider === 'cloudflare' || l.provider === 'openrouter' || l.provider === 'nvidia' || l.provider === 'google'
+        ? l.provider
+        : null;
+    sanitizedLogs.push({
+      id: l.id,
+      seq: l.seq,
+      day: l.day,
+      phase: l.phase,
+      category: l.category,
+      visibility: l.visibility,
+      actorId: typeof l.actorId === 'string' && /^[a-zA-Z0-9_-]{1,16}$/.test(l.actorId) ? l.actorId : null,
+      targetId: typeof l.targetId === 'string' && /^[a-zA-Z0-9_-]{1,16}$/.test(l.targetId) ? l.targetId : null,
+      provider,
+      modelLabel: typeof l.modelLabel === 'string' ? l.modelLabel.slice(0, 60) : null,
+      title: l.title.slice(0, 120),
+      text: l.text.slice(0, 500),
+      ...(typeof l.thought === 'string' && l.thought.trim() ? { thought: l.thought.slice(0, 260) } : {}),
+      ...(Object.keys(sanitizedMeta).length > 0 ? { meta: sanitizedMeta } : {}),
+      timestamp: l.timestamp,
+    });
+  }
+
+  return {
+    id: obj.id,
+    source: obj.source,
+    matchMode: obj.matchMode,
+    ...(typeof obj.villagePreset === 'string' && ALLOWED_PRESETS.has(obj.villagePreset)
+      ? { villagePreset: obj.villagePreset }
+      : {}),
+    winner: obj.winner,
+    winReason: typeof obj.winReason === 'string' ? obj.winReason.slice(0, 240) : '',
+    totalDays: Math.round(obj.totalDays),
+    ...(typeof obj.skippedTurns === 'number' && Number.isFinite(obj.skippedTurns) && obj.skippedTurns >= 0
+      ? { skippedTurns: Math.round(obj.skippedTurns) }
+      : {}),
+    startedAt: obj.startedAt,
+    endedAt: obj.endedAt,
+    players: sanitizedPlayers,
+    logs: sanitizedLogs,
+  };
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '256kb' }));
+
+  app.get('/api/providers/status', (_req, res) => {
+    res.json(getProviderStatus());
+  });
+
+  app.get('/api/models', async (_req, res) => {
+    const [openrouter, nvidia] = await Promise.all([
+      fetchOpenRouterFreeModels(),
+      fetchNvidiaModels(),
+    ]);
+    res.json({
+      cloudflare: CURATED_CLOUDFLARE_MODELS,
+      openrouter,
+      nvidia,
+      google: CURATED_GOOGLE_MODELS,
+      status: getProviderStatus(),
+    });
+  });
+
+  app.get('/api/matches', (_req, res) => {
+    const entries = loadServerMatches();
+    res.json({ ok: true, entries });
+  });
+
+  app.post('/api/matches', (req, res) => {
+    const validated = validateMatchEntry(req.body);
+    if (!validated) {
+      res.status(400).json({ ok: false, message: '対局データの形式が正しくありません。' });
+      return;
+    }
+    const existing = loadServerMatches().filter((e) => e.id !== validated.id);
+    const updated = [validated, ...existing]
+      .sort((a, b) => Number(b.endedAt ?? 0) - Number(a.endedAt ?? 0))
+      .slice(0, MAX_SERVER_MATCHES);
+    writeServerMatches(updated);
+    res.status(201).json({ ok: true, entry: validated, total: updated.length });
+  });
+
+  app.delete('/api/matches', (_req, res) => {
+    writeServerMatches([]);
+    res.json({ ok: true, total: 0 });
+  });
+
+  app.post('/api/ai/turn', async (req, res) => {
+    const body = req.body as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ ok: false, errorCode: 'BAD_REQUEST', message: 'リクエスト形式が不正です。' });
+      return;
+    }
+
+    const provider = body.provider;
+    const modelId = body.modelId;
+    const phase = body.phase;
+    const systemPrompt = body.systemPrompt;
+    const userPrompt = body.userPrompt;
+    const rawTargets = body.validTargetIds;
+
+    if (
+      provider !== 'cloudflare' &&
+      provider !== 'openrouter' &&
+      provider !== 'nvidia' &&
+      provider !== 'google'
+    ) {
+      res.status(400).json({ ok: false, errorCode: 'INVALID_PROVIDER', message: '未対応のプロバイダーです。' });
+      return;
+    }
+    if (typeof modelId !== 'string' || !isValidFreeModelId(provider, modelId)) {
+      res.status(400).json({
+        ok: false,
+        provider,
+        modelId: String(modelId ?? ''),
+        errorCode: 'INVALID_MODEL',
+        message: '無料枠の許可されたモデルIDのみ指定できます。',
+      });
+      return;
+    }
+    if (typeof phase !== 'string' || !ALLOWED_PHASES.has(phase)) {
+      res.status(400).json({ ok: false, provider, modelId, errorCode: 'INVALID_PHASE', message: '不正なゲームフェーズです。' });
+      return;
+    }
+    if (
+      typeof systemPrompt !== 'string' ||
+      typeof userPrompt !== 'string' ||
+      systemPrompt.length > 3500 ||
+      userPrompt.length > 10000
+    ) {
+      res.status(400).json({ ok: false, provider, modelId, errorCode: 'INVALID_PROMPT', message: 'プロンプト内容が不正か長すぎます。' });
+      return;
+    }
+
+    const validTargetIds = Array.isArray(rawTargets)
+      ? rawTargets.filter((t): t is string => typeof t === 'string' && /^[a-zA-Z0-9_-]{1,16}$/.test(t)).slice(0, 12)
+      : [];
+
+    const requiresTarget = phase !== 'DAY_DISCUSSION';
+    const startMs = Date.now();
+
+    try {
+      const upstream =
+        provider === 'cloudflare'
+          ? await callCloudflareWorkersAi(modelId, systemPrompt, userPrompt)
+          : provider === 'nvidia'
+            ? await callNvidiaNim(modelId, systemPrompt, userPrompt)
+            : provider === 'google'
+              ? await callGoogleAiStudio(modelId, systemPrompt, userPrompt)
+              : await callOpenRouter(modelId, systemPrompt, userPrompt);
+
+      const parsed = parseAiTurnOutput(upstream.text, validTargetIds, requiresTarget);
+      res.json({
+        ok: true,
+        provider,
+        modelId,
+        result: parsed,
+        latencyMs: Date.now() - startMs,
+      });
+    } catch (err) {
+      const e = err as Error & { code?: string; status?: number };
+      const rawStatus = typeof e.status === 'number' ? e.status : 502;
+      const statusCode = rawStatus >= 400 && rawStatus < 600 ? rawStatus : 502;
+      const providerLabel =
+        provider === 'cloudflare'
+          ? 'Cloudflare'
+          : provider === 'nvidia'
+            ? 'NVIDIA'
+            : provider === 'google'
+              ? 'Google AI'
+              : 'OpenRouter';
+      const safeMessage =
+        e.name === 'TimeoutError' || e.name === 'AbortError'
+          ? `${providerLabel} の応答がタイムアウトしました。`
+          : e.message || 'AIモデル呼び出しに失敗しました。';
+      const rateLimited =
+        statusCode === 429 ||
+        e.code === 'OR_HTTP_429' ||
+        e.code === 'CF_HTTP_429' ||
+        e.code === 'NV_HTTP_429';
+      res.status(statusCode).json({
+        ok: false,
+        provider,
+        modelId,
+        errorCode: e.code ?? 'UPSTREAM_ERROR',
+        message: safeMessage,
+        rateLimited,
+        latencyMs: Date.now() - startMs,
+      });
+    }
+  });
+
+  const isProd = process.env.NODE_ENV === 'production';
+  if (!isProd) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.use((_req, res) => {
+      const indexHtml = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexHtml)) {
+        res.sendFile(indexHtml);
+      } else {
+        res.status(404).send('Build output not found.');
+      }
+    });
+  }
+
+  const port = Number(process.env.PORT) || 3000;
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`Server listening on http://localhost:${port}`);
+  });
+}
+
+startServer();
