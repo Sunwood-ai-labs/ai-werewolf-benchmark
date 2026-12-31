@@ -1,0 +1,293 @@
+import type { BatchJobSnapshot, BatchSimulationConfig, BatchVillageChoice } from './batchTypes';
+import {
+  CURATED_CLOUDFLARE_MODELS,
+  CURATED_GOOGLE_MODELS,
+  CURATED_NVIDIA_MODELS,
+  CURATED_OPENROUTER_MODELS,
+  VILLAGE_PRESETS,
+  getModelFamily,
+} from './models';
+import type {
+  MatchMode,
+  ModelFamilyId,
+  ModelOption,
+  ProviderHealthMap,
+  ProviderId,
+  ProviderStatus,
+  SeatConfig,
+  VillagePresetId,
+} from './types';
+import { SEAT_PERSONAS } from './models';
+
+export const BATCH_MIX_PRESETS: VillagePresetId[] = [
+  'standard6',
+  'fox6',
+  'all8',
+  'std9',
+  'full9',
+];
+
+export const DEFAULT_BATCH_CONFIG: BatchSimulationConfig = {
+  totalMatches: 10,
+  concurrency: 3,
+  villagePreset: 'mix',
+  matchMode: 'all_versus',
+  maxDiscussionRounds: 2,
+  discussionTimeLimitSec: 180,
+  avoidDailyLimited: true,
+  autoSkipOnError: true,
+};
+
+const ALLOWED_MATCH_MODES = new Set<MatchMode>([
+  'all_versus',
+  'tri_versus',
+  'versus',
+  'cloudflare_only',
+  'openrouter_only',
+  'nvidia_only',
+  'google_only',
+]);
+
+const ALLOWED_PRESET_IDS = new Set<VillagePresetId>(
+  Object.keys(VILLAGE_PRESETS) as VillagePresetId[]
+);
+
+export function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
+  const num = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+export function validateBatchConfig(raw: unknown): BatchSimulationConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const totalMatches = clampInt(obj.totalMatches, DEFAULT_BATCH_CONFIG.totalMatches, 1, 30);
+  const rawConcurrency = clampInt(obj.concurrency, DEFAULT_BATCH_CONFIG.concurrency, 1, 5);
+  const concurrency = Math.min(rawConcurrency, totalMatches);
+
+  let villagePreset: BatchVillageChoice = DEFAULT_BATCH_CONFIG.villagePreset;
+  if (obj.villagePreset === 'mix') {
+    villagePreset = 'mix';
+  } else if (
+    typeof obj.villagePreset === 'string' &&
+    ALLOWED_PRESET_IDS.has(obj.villagePreset as VillagePresetId)
+  ) {
+    villagePreset = obj.villagePreset as VillagePresetId;
+  }
+
+  let matchMode: MatchMode = DEFAULT_BATCH_CONFIG.matchMode;
+  if (typeof obj.matchMode === 'string' && ALLOWED_MATCH_MODES.has(obj.matchMode as MatchMode)) {
+    matchMode = obj.matchMode as MatchMode;
+  }
+
+  const maxDiscussionRounds = clampInt(
+    obj.maxDiscussionRounds,
+    DEFAULT_BATCH_CONFIG.maxDiscussionRounds,
+    2,
+    4
+  );
+  const discussionTimeLimitSec = clampInt(
+    obj.discussionTimeLimitSec,
+    DEFAULT_BATCH_CONFIG.discussionTimeLimitSec,
+    60,
+    600
+  );
+  const avoidDailyLimited =
+    typeof obj.avoidDailyLimited === 'boolean'
+      ? obj.avoidDailyLimited
+      : DEFAULT_BATCH_CONFIG.avoidDailyLimited;
+  const autoSkipOnError =
+    typeof obj.autoSkipOnError === 'boolean'
+      ? obj.autoSkipOnError
+      : DEFAULT_BATCH_CONFIG.autoSkipOnError;
+
+  return {
+    totalMatches,
+    concurrency,
+    villagePreset,
+    matchMode,
+    maxDiscussionRounds,
+    discussionTimeLimitSec,
+    avoidDailyLimited,
+    autoSkipOnError,
+  };
+}
+
+export function resolveBatchPresetForMatch(
+  choice: BatchVillageChoice,
+  oneBasedIndex: number
+): VillagePresetId {
+  if (choice !== 'mix') return choice;
+  const idx = Math.max(0, Math.floor(oneBasedIndex) - 1);
+  return BATCH_MIX_PRESETS[idx % BATCH_MIX_PRESETS.length];
+}
+
+export function resolveAvailableProviders(
+  mode: MatchMode,
+  status: ProviderStatus,
+  health?: ProviderHealthMap,
+  avoidDailyLimited: boolean = true
+): { providers: ProviderId[]; skippedDailyLimited: ProviderId[]; usedFallback: boolean } {
+  const isConfigured = (p: ProviderId) => {
+    if (p === 'cloudflare') return status.cloudflareConfigured;
+    if (p === 'openrouter') return status.openrouterConfigured;
+    if (p === 'nvidia') return status.nvidiaConfigured;
+    return status.googleConfigured;
+  };
+
+  const modeOrder: ProviderId[] =
+    mode === 'all_versus'
+      ? ['cloudflare', 'openrouter', 'nvidia', 'google']
+      : mode === 'tri_versus'
+        ? ['cloudflare', 'openrouter', 'nvidia']
+        : mode === 'versus'
+          ? ['cloudflare', 'openrouter']
+          : mode === 'cloudflare_only'
+            ? ['cloudflare']
+            : mode === 'openrouter_only'
+              ? ['openrouter']
+              : mode === 'nvidia_only'
+                ? ['nvidia']
+                : ['google'];
+
+  const configured = modeOrder.filter(isConfigured);
+  const skippedDailyLimited: ProviderId[] = [];
+
+  if (configured.length === 0) {
+    return { providers: [], skippedDailyLimited, usedFallback: false };
+  }
+
+  if (!avoidDailyLimited || !health) {
+    return { providers: configured, skippedDailyLimited, usedFallback: false };
+  }
+
+  const healthy = configured.filter((p) => {
+    const isDaily = health[p]?.state === 'daily_limit';
+    if (isDaily) skippedDailyLimited.push(p);
+    return !isDaily;
+  });
+
+  if (healthy.length > 0) {
+    return { providers: healthy, skippedDailyLimited, usedFallback: false };
+  }
+
+  // If the selected mode had only daily-limited providers, try falling back to any other configured non-limited provider
+  const allOtherHealthy = (['nvidia', 'openrouter', 'google', 'cloudflare'] as ProviderId[]).filter(
+    (p) => isConfigured(p) && health[p]?.state !== 'daily_limit'
+  );
+  if (allOtherHealthy.length > 0 && mode === 'all_versus') {
+    return { providers: allOtherHealthy, skippedDailyLimited, usedFallback: true };
+  }
+
+  // Caller can decide whether to error or proceed
+  return { providers: [], skippedDailyLimited, usedFallback: false };
+}
+
+export function buildBatchSeats(
+  providers: ProviderId[],
+  seatCount: number,
+  poolsInput: Partial<Record<ProviderId, ModelOption[]>>,
+  matchSeedOffset: number
+): SeatConfig[] {
+  const safeCount = Math.max(6, Math.min(SEAT_PERSONAS.length, Math.round(seatCount)));
+  const pools: Record<ProviderId, ModelOption[]> = {
+    cloudflare:
+      poolsInput.cloudflare && poolsInput.cloudflare.length > 0
+        ? poolsInput.cloudflare
+        : CURATED_CLOUDFLARE_MODELS,
+    openrouter:
+      poolsInput.openrouter && poolsInput.openrouter.length > 0
+        ? poolsInput.openrouter
+        : CURATED_OPENROUTER_MODELS,
+    nvidia:
+      poolsInput.nvidia && poolsInput.nvidia.length > 0
+        ? poolsInput.nvidia
+        : CURATED_NVIDIA_MODELS,
+    google:
+      poolsInput.google && poolsInput.google.length > 0
+        ? poolsInput.google
+        : CURATED_GOOGLE_MODELS,
+  };
+
+  if (providers.length === 0) {
+    throw new Error('利用可能なAI窓口がありません。');
+  }
+
+  // Rotate starting provider & model offset per match for fairer multi-match comparison
+  const rotatedProviders = providers.map(
+    (_, idx) => providers[(idx + matchSeedOffset) % providers.length]
+  );
+
+  const usedCount: Record<ProviderId, number> = {
+    cloudflare: 0,
+    openrouter: 0,
+    nvidia: 0,
+    google: 0,
+  };
+  const usedModelIds = new Set<string>();
+  const usedFamilies = new Set<ModelFamilyId>();
+
+  const pickModel = (pool: ModelOption[], localIndex: number): ModelOption => {
+    const startIdx = (localIndex + matchSeedOffset) % pool.length;
+    for (let i = 0; i < pool.length; i += 1) {
+      const candidate = pool[(startIdx + i) % pool.length];
+      if (!usedModelIds.has(candidate.id) && !usedFamilies.has(getModelFamily(candidate.id, candidate.label))) {
+        return candidate;
+      }
+    }
+    for (let i = 0; i < pool.length; i += 1) {
+      const candidate = pool[(startIdx + i) % pool.length];
+      if (!usedModelIds.has(candidate.id)) {
+        return candidate;
+      }
+    }
+    return pool[startIdx];
+  };
+
+  return SEAT_PERSONAS.slice(0, safeCount).map((persona, seatIndex) => {
+    const provider = rotatedProviders[seatIndex % rotatedProviders.length];
+    const localIdx = usedCount[provider];
+    usedCount[provider] += 1;
+
+    const picked = pickModel(pools[provider], localIdx);
+    usedModelIds.add(picked.id);
+    usedFamilies.add(getModelFamily(picked.id, picked.label));
+
+    return {
+      seatIndex,
+      name: persona.name,
+      monogram: persona.monogram,
+      provider,
+      modelId: picked.id,
+      modelLabel: picked.label,
+    };
+  });
+}
+
+export function estimateBatchEtaMs(snapshot: Pick<BatchJobSnapshot, 'status' | 'config' | 'startedAt' | 'completedCount' | 'failedCount' | 'cancelledCount'>): number | null {
+  if (snapshot.status !== 'running') return null;
+  const doneCount = snapshot.completedCount + snapshot.failedCount + snapshot.cancelledCount;
+  const remaining = Math.max(0, snapshot.config.totalMatches - doneCount);
+  if (remaining === 0) return 0;
+  if (doneCount === 0) return null;
+  const elapsedMs = Math.max(1000, Date.now() - snapshot.startedAt);
+  const avgPerFinished = elapsedMs / doneCount;
+  return Math.round(avgPerFinished * remaining);
+}
+
+export function formatDurationCompact(ms: number | null | undefined): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '--';
+  const totalSec = Math.round(ms / 1000);
+  if (totalSec < 60) return `${totalSec}秒`;
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  if (min < 60) return sec > 0 ? `${min}分${sec}秒` : `${min}分`;
+  const hr = Math.floor(min / 60);
+  const remMin = min % 60;
+  return remMin > 0 ? `${hr}時間${remMin}分` : `${hr}時間`;
+}
+
+export function buildBatchProgressPercent(snapshot: Pick<BatchJobSnapshot, 'config' | 'completedCount' | 'failedCount' | 'cancelledCount'>): number {
+  const total = Math.max(1, snapshot.config.totalMatches);
+  const done = snapshot.completedCount + snapshot.failedCount + snapshot.cancelledCount;
+  return Math.max(0, Math.min(100, Math.round((done / total) * 100)));
+}

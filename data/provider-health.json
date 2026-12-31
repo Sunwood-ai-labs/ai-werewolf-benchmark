@@ -18,16 +18,16 @@
     "openrouter": {
       "provider": "openrouter",
       "configured": true,
-      "state": "ok",
-      "errorCode": null,
-      "message": null,
-      "okCountToday": 0,
+      "state": "error",
+      "errorCode": "TIMEOUT",
+      "message": "openrouter の応答がタイムアウトしました。",
+      "okCountToday": 4,
       "rateLimitCountToday": 0,
-      "errorCountToday": 0,
-      "lastSuccessAt": null,
-      "lastErrorAt": null,
+      "errorCountToday": 2,
+      "lastSuccessAt": 1798724762546,
+      "lastErrorAt": 1798724876744,
       "resetAt": null,
-      "updatedAt": null
+      "updatedAt": 1798724876744
     },
     "nvidia": {
       "provider": "nvidia",
@@ -35,13 +35,13 @@
       "state": "ok",
       "errorCode": null,
       "message": null,
-      "okCountToday": 0,
+      "okCountToday": 24,
       "rateLimitCountToday": 0,
-      "errorCountToday": 0,
-      "lastSuccessAt": null,
-      "lastErrorAt": null,
+      "errorCountToday": 11,
+      "lastSuccessAt": 1798724882774,
+      "lastErrorAt": 1798724706592,
       "resetAt": null,
-      "updatedAt": null
+      "updatedAt": 1798724882774
     },
     "google": {
       "provider": "google",
@@ -49,13 +49,13 @@
       "state": "ok",
       "errorCode": null,
       "message": null,
-      "okCountToday": 0,
+      "okCountToday": 6,
       "rateLimitCountToday": 0,
       "errorCountToday": 0,
-      "lastSuccessAt": null,
+      "lastSuccessAt": 1798724877468,
       "lastErrorAt": null,
       "resetAt": null,
-      "updatedAt": null
+      "updatedAt": 1798724877468
     }
   }
 }

@@ -6,6 +6,8 @@ import {
   ChevronDown,
   ChevronUp,
   History,
+  Layers,
+  Loader2,
   RefreshCw,
   Trophy,
   X,
@@ -29,6 +31,8 @@ interface LeaderboardModalProps {
   onClose: () => void;
   onStartLive?: () => void;
   onOpenMatchLog?: (matchId: string) => void;
+  onOpenSimulation?: () => void;
+  activeSimProgress?: { done: number; total: number; running: boolean } | null;
 }
 
 const MATCH_MODE_LABEL: Record<MatchMode, string> = {
@@ -120,6 +124,8 @@ export function LeaderboardModal({
   onClose,
   onStartLive,
   onOpenMatchLog,
+  onOpenSimulation,
+  activeSimProgress,
 }: LeaderboardModalProps) {
   const [tab, setTab] = useState<DashboardTab>('overview');
   const [providerFilter, setProviderFilter] = useState<ProviderFilter>('all');
@@ -296,6 +302,34 @@ export function LeaderboardModal({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {onOpenSimulation && (
+                <button
+                  type="button"
+                  onClick={onOpenSimulation}
+                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 h-8 rounded-full text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 border ${
+                    activeSimProgress?.running
+                      ? 'bg-[#F0C975]/18 border-[#F0C975]/45 text-[#F5D68E]'
+                      : 'bg-[#1C2436] border-[#F2ECE0]/14 text-[#E7E0D2] hover:border-[#F0C975]/45 hover:text-[#F5D68E]'
+                  }`}
+                >
+                  {activeSimProgress?.running ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Layers className="w-3.5 h-3.5 text-[#F0C975] shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {activeSimProgress?.running
+                      ? `模擬戦 ${activeSimProgress.done}/${activeSimProgress.total}`
+                      : '一括模擬戦'}
+                  </span>
+                  <span className="sm:hidden font-mono-tabular">
+                    {activeSimProgress?.running
+                      ? `${activeSimProgress.done}/${activeSimProgress.total}`
+                      : '模擬戦'}
+                  </span>
+                </button>
+              )}
+
               {tab !== 'history' && summary.totalLiveMatches > 0 && (
                 <div className="sm:hidden">
                   <label htmlFor="mobile-provider-filter" className="sr-only">

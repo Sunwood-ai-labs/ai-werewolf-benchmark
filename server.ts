@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
+import { BatchSimulationManager } from './server/batchRunner';
+import { validateBatchConfig } from './src/game/batchHelpers';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1505,6 +1507,105 @@ async function startServer() {
   app.delete('/api/matches', (_req, res) => {
     clearAllServerMatchFiles();
     res.json({ ok: true, total: 0 });
+  });
+
+  const batchManager = new BatchSimulationManager();
+
+  app.get('/api/simulations/current', (_req, res) => {
+    res.json({
+      ok: true,
+      job: batchManager.getSnapshot(),
+      health: getProviderHealthSnapshot(),
+    });
+  });
+
+  app.post('/api/simulations/start', async (req, res) => {
+    const config = validateBatchConfig(req.body);
+    const result = await batchManager.start(config, {
+      getProviderStatus,
+      getProviderHealth: getProviderHealthSnapshot,
+      getModels: async () => {
+        const [openrouter, nvidia] = await Promise.all([
+          fetchOpenRouterFreeModels(),
+          fetchNvidiaModels(),
+        ]);
+        return {
+          cloudflare: CURATED_CLOUDFLARE_MODELS,
+          openrouter,
+          nvidia,
+          google: CURATED_GOOGLE_MODELS,
+        };
+      },
+      saveMatchFile: (entry) => {
+        const validated = validateMatchEntry(entry);
+        if (!validated) {
+          throw new Error('保存データの形式検証に失敗しました。');
+        }
+        return writeSingleMatchFile(validated);
+      },
+      callTurn: async ({ provider, modelId, systemPrompt, userPrompt, validTargetIds, requiresTarget }) => {
+        try {
+          const upstream =
+            provider === 'cloudflare'
+              ? await callCloudflareWorkersAi(modelId, systemPrompt, userPrompt)
+              : provider === 'nvidia'
+                ? await callNvidiaNim(modelId, systemPrompt, userPrompt)
+                : provider === 'google'
+                  ? await callGoogleAiStudio(modelId, systemPrompt, userPrompt)
+                  : await callOpenRouter(modelId, systemPrompt, userPrompt);
+
+          const parsed = parseAiTurnOutput(upstream.text, validTargetIds, requiresTarget);
+          recordProviderSuccess(provider);
+          return { ok: true, result: parsed };
+        } catch (err) {
+          const e = err as Error & {
+            code?: string;
+            status?: number;
+            rateLimited?: boolean;
+            dailyLimit?: boolean;
+            resetAt?: number | null;
+          };
+          const isTimeout = e.name === 'TimeoutError' || e.name === 'AbortError';
+          const rawStatus = typeof e.status === 'number' ? e.status : 502;
+          const statusCode = rawStatus >= 400 && rawStatus < 600 ? rawStatus : 502;
+          const dailyLimit = Boolean(e.dailyLimit);
+          const rateLimited =
+            dailyLimit ||
+            Boolean(e.rateLimited) ||
+            statusCode === 429 ||
+            e.code === 'OR_HTTP_429' ||
+            e.code === 'CF_HTTP_429' ||
+            e.code === 'NV_HTTP_429' ||
+            e.code === 'GM_HTTP_429';
+          const safeMessage = isTimeout
+            ? `${provider} の応答がタイムアウトしました。`
+            : e.message || 'AIモデル呼び出しに失敗しました。';
+          recordProviderFailure(provider, {
+            errorCode: isTimeout ? 'TIMEOUT' : e.code ?? 'UPSTREAM_ERROR',
+            message: safeMessage,
+            rateLimited,
+            dailyLimit,
+            resetAt: e.resetAt ?? null,
+          });
+          return { ok: false, message: safeMessage, rateLimited, dailyLimit };
+        }
+      },
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, message: result.message });
+      return;
+    }
+    res.status(201).json({
+      ok: true,
+      job: result.snapshot,
+      health: getProviderHealthSnapshot(),
+    });
+  });
+
+  app.post('/api/simulations/cancel', (_req, res) => {
+    const result = batchManager.cancel();
+    res.json({ ok: result.ok, job: result.snapshot });
   });
 
   app.post('/api/ai/turn', async (req, res) => {

@@ -4,7 +4,9 @@ import {
   BookOpen,
   ChevronDown,
   ChevronUp,
+  Layers,
   LayoutGrid,
+  Loader2,
   Play,
   Shuffle,
   SlidersHorizontal,
@@ -48,6 +50,8 @@ interface TitleScreenProps {
   archiveCount: number;
   onOpenArchive: () => void;
   onOpenLeaderboard: () => void;
+  onOpenSimulation: () => void;
+  activeSimProgress?: { done: number; total: number; running: boolean } | null;
   onStartLive: () => void;
   onStartReplay: () => void;
   liveBlockedReason: string | null;
@@ -100,6 +104,8 @@ export function TitleScreen({
   archiveCount,
   onOpenArchive,
   onOpenLeaderboard,
+  onOpenSimulation,
+  activeSimProgress,
   onStartLive,
   onStartReplay,
   liveBlockedReason,
@@ -182,7 +188,33 @@ export function TitleScreen({
           月下人狼
         </span>
 
-        <nav aria-label="サブメニュー" className="flex items-center gap-2 sm:gap-7">
+        <nav aria-label="サブメニュー" className="flex items-center gap-2 sm:gap-6">
+          <button
+            type="button"
+            onClick={onOpenSimulation}
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs sm:text-[13px] font-medium transition-colors whitespace-nowrap min-h-[44px] sm:min-h-[34px] drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)] ${
+              activeSimProgress?.running
+                ? 'bg-[#F0C975]/20 border border-[#F0C975]/45 text-[#F5D68E]'
+                : 'text-[#F6F0E4]/90 hover:text-[#F5D68E]'
+            }`}
+          >
+            {activeSimProgress?.running ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F5D68E] shrink-0" aria-hidden="true" />
+            ) : (
+              <Layers className="w-4 h-4 text-[#F0C975] shrink-0" aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">
+              {activeSimProgress?.running
+                ? `模擬戦 ${activeSimProgress.done}/${activeSimProgress.total}`
+                : '一括模擬戦'}
+            </span>
+            <span className="sm:hidden font-mono-tabular">
+              {activeSimProgress?.running
+                ? `${activeSimProgress.done}/${activeSimProgress.total}`
+                : '模擬戦'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenLeaderboard}

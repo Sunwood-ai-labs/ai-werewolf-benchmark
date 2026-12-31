@@ -74,17 +74,20 @@ import type {
   MatchMode,
   ModelOption,
   PlayerState,
+  ProviderHealthMap,
   ProviderStatus,
   ScreenState,
   SeatConfig,
   VillagePresetId,
 } from './game/types';
+import type { BatchJobSnapshot } from './game/batchTypes';
 import { TitleScreen } from './components/TitleScreen';
 import { CouncilTable } from './components/CouncilTable';
 import { LogPanel } from './components/LogPanel';
 import { GameOverModal } from './components/GameOverModal';
 import { ArchiveModal } from './components/ArchiveModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
+import { BatchSimulationModal } from './components/BatchSimulationModal';
 import { playCue } from './utils/sound';
 
 export default function App() {
@@ -131,11 +134,15 @@ export default function App() {
   const [showArchive, setShowArchive] = useState<boolean>(false);
   const [archiveInitialMatchId, setArchiveInitialMatchId] = useState<string | null>(null);
   const [showLeaderboard, setShowLeaderboard] = useState<boolean>(false);
+  const [showSimulation, setShowSimulation] = useState<boolean>(false);
+  const [batchJob, setBatchJob] = useState<BatchJobSnapshot | null>(null);
+  const [providerHealth, setProviderHealth] = useState<ProviderHealthMap | null>(null);
   const [archive, setArchive] = useState<MatchArchiveEntry[]>(() => loadMatchArchive());
 
   const savedMatchRef = useRef<string | null>(null);
   const aiAbortRef = useRef<boolean>(false);
   const liveStepInFlightRef = useRef<boolean>(false);
+  const lastSavedSimCountRef = useRef<number>(0);
 
   // Sync document.body.dataset.state for accessibility & automation
   useEffect(() => {
@@ -166,12 +173,16 @@ export default function App() {
             ? data.google
             : CURATED_GOOGLE_MODELS;
         const nextStatus: ProviderStatus | undefined = data.status;
+        const nextHealth: ProviderHealthMap | undefined = data.health;
         setCfModels(nextCf);
         setOrModels(nextOr);
         setNvModels(nextNv);
         setGoogleModels(nextGoogle);
         if (nextStatus) {
           setProviderStatus(nextStatus);
+        }
+        if (nextHealth) {
+          setProviderHealth(nextHealth);
         }
         setSeats((prev) =>
           buildDefaultSeats(
@@ -192,6 +203,59 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  const refreshArchiveFromServer = useCallback(async () => {
+    const serverEntries = await fetchServerMatchArchive();
+    if (serverEntries.length === 0) return;
+    setArchive((prev) => {
+      const merged = mergeMatchArchives(serverEntries, prev, 200);
+      replaceLocalMatchArchive(merged);
+      return merged;
+    });
+  }, []);
+
+  const pollSimulationStatus = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/simulations/current');
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        job?: BatchJobSnapshot | null;
+        health?: ProviderHealthMap;
+      };
+      if (data.health) {
+        setProviderHealth(data.health);
+      }
+      if (data.job !== undefined) {
+        const nextJob = data.job ?? null;
+        setBatchJob(nextJob);
+        const savedCount = nextJob?.savedCount ?? 0;
+        if (nextJob && savedCount !== lastSavedSimCountRef.current) {
+          lastSavedSimCountRef.current = savedCount;
+          if (savedCount > 0) {
+            void refreshArchiveFromServer();
+          }
+        }
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  }, [refreshArchiveFromServer]);
+
+  // Initial check to reattach to any running background simulation
+  useEffect(() => {
+    void pollSimulationStatus();
+  }, [pollSimulationStatus]);
+
+  // Poll every 1.1s while simulation is running or modal is open
+  useEffect(() => {
+    const shouldPoll = batchJob?.status === 'running' || showSimulation;
+    if (!shouldPoll) return;
+    const interval = window.setInterval(() => {
+      void pollSimulationStatus();
+    }, 1100);
+    return () => window.clearInterval(interval);
+  }, [batchJob?.status, showSimulation, pollSimulationStatus]);
 
   // Load shared persistent match archive from server and merge with local cache
   useEffect(() => {
@@ -1332,6 +1396,10 @@ export default function App() {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 
+      if (showSimulation && e.key === 'Escape') {
+        setShowSimulation(false);
+        return;
+      }
       if (showArchive && e.key === 'Escape') {
         setShowArchive(false);
         return;
@@ -1341,7 +1409,13 @@ export default function App() {
         return;
       }
 
-      if (screen === 'title' && (e.key === 'Enter' || e.key === ' ')) {
+      if (
+        screen === 'title' &&
+        !showSimulation &&
+        !showArchive &&
+        !showLeaderboard &&
+        (e.key === 'Enter' || e.key === ' ')
+      ) {
         e.preventDefault();
         const missingMsg = checkMissingSecretsMessage(matchMode);
         if (missingMsg) startReplayMatch();
@@ -1349,11 +1423,12 @@ export default function App() {
       } else if (screen === 'playing') {
         if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
           setScreen('paused');
-        } else if (e.key === ' ' && !showArchive && !showLeaderboard && !showGameOverModal) {
+        } else if (e.key === ' ' && !showSimulation && !showArchive && !showLeaderboard && !showGameOverModal) {
           e.preventDefault();
           if (gameState.phase !== 'GAME_OVER') setAutoPlay((p) => !p);
         } else if (
           (e.key === 'ArrowRight' || e.key === 'n' || e.key === 'N') &&
+          !showSimulation &&
           !showArchive &&
           !showLeaderboard &&
           !showGameOverModal &&
@@ -1362,9 +1437,9 @@ export default function App() {
         ) {
           e.preventDefault();
           handleNextStep();
-        } else if ((e.key === 'g' || e.key === 'G') && !showArchive && !showLeaderboard) {
+        } else if ((e.key === 'g' || e.key === 'G') && !showSimulation && !showArchive && !showLeaderboard) {
           setGodMode((g) => !g);
-        } else if ((e.key === 'f' || e.key === 'F') && !showArchive && !showLeaderboard) {
+        } else if ((e.key === 'f' || e.key === 'F') && !showSimulation && !showArchive && !showLeaderboard) {
           setFastSpeed((f) => !f);
         } else if (e.key === 'm' || e.key === 'M') {
           setMuted((prev) => !prev);
@@ -1379,6 +1454,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     screen,
+    showSimulation,
     showArchive,
     showLeaderboard,
     showGameOverModal,
@@ -1429,6 +1505,16 @@ export default function App() {
             setShowArchive(true);
           }}
           onOpenLeaderboard={() => setShowLeaderboard(true)}
+          onOpenSimulation={() => setShowSimulation(true)}
+          activeSimProgress={
+            batchJob
+              ? {
+                  done: batchJob.completedCount + batchJob.failedCount + batchJob.cancelledCount,
+                  total: batchJob.config.totalMatches,
+                  running: batchJob.status === 'running',
+                }
+              : null
+          }
           onStartLive={startLiveMatch}
           onStartReplay={startReplayMatch}
           liveBlockedReason={liveBlockedReason}
@@ -1455,8 +1541,43 @@ export default function App() {
             archive={archive}
             onClose={() => setShowLeaderboard(false)}
             onStartLive={startLiveMatch}
+            onOpenSimulation={() => {
+              setShowLeaderboard(false);
+              setShowSimulation(true);
+            }}
+            activeSimProgress={
+              batchJob
+                ? {
+                    done: batchJob.completedCount + batchJob.failedCount + batchJob.cancelledCount,
+                    total: batchJob.config.totalMatches,
+                    running: batchJob.status === 'running',
+                  }
+                : null
+            }
             onOpenMatchLog={(matchId) => {
               setShowLeaderboard(false);
+              setArchiveInitialMatchId(matchId);
+              setShowArchive(true);
+            }}
+          />
+        )}
+        {showSimulation && (
+          <BatchSimulationModal
+            job={batchJob}
+            providerStatus={providerStatus}
+            providerHealth={providerHealth}
+            onJobChange={(nextJob) => {
+              setBatchJob(nextJob);
+              if (nextJob) lastSavedSimCountRef.current = nextJob.savedCount;
+            }}
+            onHealthChange={setProviderHealth}
+            onClose={() => setShowSimulation(false)}
+            onMatchesUpdated={() => {
+              void refreshArchiveFromServer();
+            }}
+            onOpenMatchLog={(matchId) => {
+              void refreshArchiveFromServer();
+              setShowSimulation(false);
               setArchiveInitialMatchId(matchId);
               setShowArchive(true);
             }}
@@ -1934,8 +2055,45 @@ export default function App() {
           archive={archive}
           onClose={() => setShowLeaderboard(false)}
           onStartLive={startLiveMatch}
+          onOpenSimulation={() => {
+            setShowLeaderboard(false);
+            setShowSimulation(true);
+          }}
+          activeSimProgress={
+            batchJob
+              ? {
+                  done: batchJob.completedCount + batchJob.failedCount + batchJob.cancelledCount,
+                  total: batchJob.config.totalMatches,
+                  running: batchJob.status === 'running',
+                }
+              : null
+          }
           onOpenMatchLog={(matchId) => {
             setShowLeaderboard(false);
+            setArchiveInitialMatchId(matchId);
+            setShowArchive(true);
+          }}
+        />
+      )}
+
+      {/* Server-side Batch Parallel Simulation Modal */}
+      {showSimulation && (
+        <BatchSimulationModal
+          job={batchJob}
+          providerStatus={providerStatus}
+          providerHealth={providerHealth}
+          onJobChange={(nextJob) => {
+            setBatchJob(nextJob);
+            if (nextJob) lastSavedSimCountRef.current = nextJob.savedCount;
+          }}
+          onHealthChange={setProviderHealth}
+          onClose={() => setShowSimulation(false)}
+          onMatchesUpdated={() => {
+            void refreshArchiveFromServer();
+          }}
+          onOpenMatchLog={(matchId) => {
+            void refreshArchiveFromServer();
+            setShowSimulation(false);
             setArchiveInitialMatchId(matchId);
             setShowArchive(true);
           }}
