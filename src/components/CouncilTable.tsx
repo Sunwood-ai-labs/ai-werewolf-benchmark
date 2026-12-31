@@ -8,10 +8,12 @@ interface CouncilTableProps {
   godMode: boolean;
   isCallingAi: boolean;
   selectedPlayerId: string | null;
+  hoveredPlayerId?: string | null;
   onSelectPlayer: (playerId: string | null) => void;
   latestEntry: GameLogEntry | null;
   errorMessage: string | null;
   onRetryStep?: () => void;
+  fillHeight?: boolean;
 }
 
 const SEAT_POSITIONS_6 = [
@@ -88,6 +90,7 @@ function SeatMedallion({
   player,
   isActive,
   isSelected,
+  isHovered,
   isCallingAi,
   showRoles,
   onClick,
@@ -96,6 +99,7 @@ function SeatMedallion({
   player: PlayerState;
   isActive: boolean;
   isSelected: boolean;
+  isHovered: boolean;
   isCallingAi: boolean;
   showRoles: boolean;
   onClick: () => void;
@@ -129,10 +133,10 @@ function SeatMedallion({
         !player.alive
           ? 'bg-[#0C0F17]/48 opacity-55 hover:opacity-80'
           : isActive
-            ? 'bg-[#262015]/82 shadow-[0_0_28px_rgba(240,201,117,0.28),inset_0_0_0_1px_rgba(240,201,117,0.75)]'
-            : isSelected
-              ? 'bg-[#1D2538]/84 shadow-[inset_0_0_0_1.5px_rgba(240,201,117,0.68)]'
-              : 'bg-[#0D111A]/56 hover:bg-[#171E2E]/74'
+            ? 'bg-[#262015]/86 shadow-[0_0_28px_rgba(240,201,117,0.3),inset_0_0_0_1px_rgba(240,201,117,0.8)]'
+            : isSelected || isHovered
+              ? 'bg-[#1D2538]/90 shadow-[0_0_20px_rgba(240,201,117,0.22),inset_0_0_0_1.5px_rgba(240,201,117,0.75)]'
+              : 'bg-[#0D111A]/62 hover:bg-[#171E2E]/78'
       }`}
     >
       <div className="flex items-center gap-2.5 sm:gap-3">
@@ -216,10 +220,12 @@ export function CouncilTable({
   godMode,
   isCallingAi,
   selectedPlayerId,
+  hoveredPlayerId = null,
   onSelectPlayer,
   latestEntry,
   errorMessage,
   onRetryStep,
+  fillHeight = false,
 }: CouncilTableProps) {
   const showRoles = godMode || gameState.phase === 'GAME_OVER';
   const mood = getPhaseMood(gameState.phase);
@@ -357,7 +363,9 @@ export function CouncilTable({
   return (
     <section
       aria-label="村議会テーブル"
-      className="relative flex flex-col rounded-3xl overflow-hidden bg-[#0E121C] min-h-[480px] md:min-h-[580px] shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
+      className={`relative flex flex-col rounded-3xl overflow-hidden bg-[#0E121C] shadow-[0_24px_60px_rgba(0,0,0,0.45)] ${
+        fillHeight ? 'h-full min-h-0' : 'min-h-[480px] md:min-h-[580px]'
+      }`}
     >
       {/* Vivid illustrated woodblock council room backdrop */}
       <img
@@ -463,6 +471,7 @@ export function CouncilTable({
               player={player}
               isActive={gameState.activeActorId === player.id}
               isSelected={selectedPlayerId === player.id}
+              isHovered={hoveredPlayerId === player.id}
               isCallingAi={isCallingAi}
               showRoles={showRoles}
               desktopGridClass={SEAT_POSITIONS_6[idx] ?? ''}
@@ -493,6 +502,7 @@ export function CouncilTable({
                 player={player}
                 isActive={gameState.activeActorId === player.id}
                 isSelected={selectedPlayerId === player.id}
+                isHovered={hoveredPlayerId === player.id}
                 isCallingAi={isCallingAi}
                 showRoles={showRoles}
                 desktopGridClass=""

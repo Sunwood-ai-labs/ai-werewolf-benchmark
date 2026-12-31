@@ -38,8 +38,9 @@ const CURATED_OPENROUTER_MODELS: ModelOption[] = [
 const CURATED_NVIDIA_MODELS: ModelOption[] = [
   { id: 'nvidia/nemotron-3-ultra-550b-a55b', label: 'Nemotron 3 Ultra 550B', provider: 'nvidia', note: '旗艦・疎通確認済み (2.7s)', freeTier: true },
   { id: 'qwen/qwen4-35b-a3b', label: 'Qwen 4 35B A3B', provider: 'nvidia', note: '最速・疎通確認済み (2.0s)', freeTier: true },
-  { id: 'nvidia/nemotron-3.5-super-vl-120b-a12b', label: 'Nemotron 3.5 Super 120B', provider: 'nvidia', note: '高推論・疎通確認済み (4.2s)', freeTier: true },
-  { id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', label: 'Nemotron 3 Nano Omni', provider: 'nvidia', note: '推論型・疎通確認済み (5.9s)', freeTier: true },
+  { id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', label: 'Nemotron 3 Nano Omni', provider: 'nvidia', note: '推論型・疎通確認済み (2.4s)', freeTier: true },
+  { id: 'nvidia/nemotron-3.5-super-vl-120b-a12b', label: 'Nemotron 3.5 Super 120B', provider: 'nvidia', note: '高推論・疎通確認済み (3.4s)', freeTier: true },
+  { id: 'nvidia/nemotron-3.5-lightning-30b-a3b', label: 'Nemotron 3.5 Lightning 30B', provider: 'nvidia', note: '高速・疎通確認済み (5.0s)', freeTier: true },
 ];
 
 const CURATED_GOOGLE_MODELS: ModelOption[] = [
@@ -242,11 +243,17 @@ async function fetchOpenRouterFreeModels(): Promise<ModelOption[]> {
       },
     ];
 
+    const orBlockedPattern = /toolcall|embed|rerank|guard|safety|whisper|asr|tts|ocr/i;
     for (const item of json.data ?? []) {
       const id = item.id ?? '';
       const isZeroCost =
         item.pricing?.prompt === '0' && item.pricing?.completion === '0';
-      if (isZeroCost && id.endsWith(':free') && isValidFreeModelId('openrouter', id)) {
+      if (
+        isZeroCost &&
+        id.endsWith(':free') &&
+        !orBlockedPattern.test(id) &&
+        isValidFreeModelId('openrouter', id)
+      ) {
         const shortName = (item.name ?? id).replace(/\(free\)/gi, '').trim().slice(0, 34);
         freeList.push({
           id,
@@ -280,7 +287,7 @@ async function fetchNvidiaModels(): Promise<ModelOption[]> {
     });
     if (!resp.ok) return CURATED_NVIDIA_MODELS;
     const json = (await resp.json()) as { data?: Array<{ id?: string }> };
-    const blockedPattern = /embed|rerank|reward|guard|parse|ocr|whisper|asr|tts|safety|decision|bolt|gemma-3-|deplot|neva|kosmos|fuyu|vila|flux|sdxl|stable-diffusion|paligemma|molmim|diffdock|esm|alphafold|boltz|corrdiff|fourcastnet|evo2/i;
+    const blockedPattern = /embed|rerank|reward|guard|parse|ocr|whisper|asr|tts|safety|decision|bolt|gemma-3-|deplot|neva|kosmos|fuyu|vila|flux|sdxl|stable-diffusion|paligemma|molmim|diffdock|esm|alphafold|boltz|corrdiff|fourcastnet|evo2|nemotron-3\.5-super-120b-a12b|nemotron-3-nano-30b-a3b/i;
     const preferredPattern = /nemotron|llama-3|mistral|qwen|gemma|deepseek/i;
 
     const seen = new Set<string>(CURATED_NVIDIA_MODELS.map((m) => m.id));
@@ -321,6 +328,291 @@ function getProviderStatus() {
     nvidiaConfigured: nvKey,
     googleConfigured: gmKey,
   };
+}
+
+type ProviderIdServer = 'cloudflare' | 'openrouter' | 'nvidia' | 'google';
+type ProviderHealthStateServer =
+  | 'ok'
+  | 'rate_limited'
+  | 'daily_limit'
+  | 'error'
+  | 'unconfigured';
+
+interface ProviderHealthEntryServer {
+  provider: ProviderIdServer;
+  configured: boolean;
+  state: ProviderHealthStateServer;
+  errorCode: string | null;
+  message: string | null;
+  okCountToday: number;
+  rateLimitCountToday: number;
+  errorCountToday: number;
+  lastSuccessAt: number | null;
+  lastErrorAt: number | null;
+  resetAt: number | null;
+  updatedAt: number | null;
+}
+
+interface ProviderHealthStoreFile {
+  utcDay: string;
+  entries: Partial<Record<ProviderIdServer, Partial<ProviderHealthEntryServer>>>;
+}
+
+const PROVIDER_IDS: ProviderIdServer[] = ['cloudflare', 'openrouter', 'nvidia', 'google'];
+const PROVIDER_HEALTH_FILE = path.resolve(process.cwd(), 'data', 'provider-health.json');
+
+function getUtcDayKey(ms = Date.now()): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function getNextUtcMidnightMs(ms = Date.now()): number {
+  const d = new Date(ms);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0, 0);
+}
+
+function isProviderConfigured(provider: ProviderIdServer): boolean {
+  const s = getProviderStatus();
+  if (provider === 'cloudflare') return s.cloudflareConfigured;
+  if (provider === 'openrouter') return s.openrouterConfigured;
+  if (provider === 'nvidia') return s.nvidiaConfigured;
+  return s.googleConfigured;
+}
+
+function createEmptyHealthEntry(provider: ProviderIdServer): ProviderHealthEntryServer {
+  const configured = isProviderConfigured(provider);
+  return {
+    provider,
+    configured,
+    state: configured ? 'ok' : 'unconfigured',
+    errorCode: null,
+    message: null,
+    okCountToday: 0,
+    rateLimitCountToday: 0,
+    errorCountToday: 0,
+    lastSuccessAt: null,
+    lastErrorAt: null,
+    resetAt: null,
+    updatedAt: null,
+  };
+}
+
+let healthStoreDay = getUtcDayKey();
+let healthStore: Record<ProviderIdServer, ProviderHealthEntryServer> | null = null;
+
+function ensureHealthStoreLoaded(): Record<ProviderIdServer, ProviderHealthEntryServer> {
+  const today = getUtcDayKey();
+  if (healthStore && healthStoreDay === today) {
+    return healthStore;
+  }
+
+  const next: Record<ProviderIdServer, ProviderHealthEntryServer> = {
+    cloudflare: createEmptyHealthEntry('cloudflare'),
+    openrouter: createEmptyHealthEntry('openrouter'),
+    nvidia: createEmptyHealthEntry('nvidia'),
+    google: createEmptyHealthEntry('google'),
+  };
+
+  if (fs.existsSync(PROVIDER_HEALTH_FILE)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(PROVIDER_HEALTH_FILE, 'utf-8')) as Partial<ProviderHealthStoreFile>;
+      if (raw && raw.utcDay === today && raw.entries && typeof raw.entries === 'object') {
+        for (const p of PROVIDER_IDS) {
+          const saved = raw.entries[p];
+          if (!saved || typeof saved !== 'object') continue;
+          next[p] = {
+            ...next[p],
+            state:
+              saved.state === 'ok' ||
+              saved.state === 'rate_limited' ||
+              saved.state === 'daily_limit' ||
+              saved.state === 'error'
+                ? saved.state
+                : next[p].state,
+            errorCode: typeof saved.errorCode === 'string' ? saved.errorCode.slice(0, 64) : null,
+            message: typeof saved.message === 'string' ? saved.message.slice(0, 220) : null,
+            okCountToday: typeof saved.okCountToday === 'number' && Number.isFinite(saved.okCountToday) ? saved.okCountToday : 0,
+            rateLimitCountToday:
+              typeof saved.rateLimitCountToday === 'number' && Number.isFinite(saved.rateLimitCountToday)
+                ? saved.rateLimitCountToday
+                : 0,
+            errorCountToday:
+              typeof saved.errorCountToday === 'number' && Number.isFinite(saved.errorCountToday)
+                ? saved.errorCountToday
+                : 0,
+            lastSuccessAt: typeof saved.lastSuccessAt === 'number' ? saved.lastSuccessAt : null,
+            lastErrorAt: typeof saved.lastErrorAt === 'number' ? saved.lastErrorAt : null,
+            resetAt: typeof saved.resetAt === 'number' ? saved.resetAt : null,
+            updatedAt: typeof saved.updatedAt === 'number' ? saved.updatedAt : null,
+          };
+        }
+      }
+    } catch {
+      // Ignore corrupt health cache and rebuild from live calls
+    }
+  }
+
+  healthStoreDay = today;
+  healthStore = next;
+  return next;
+}
+
+function persistHealthStore(): void {
+  if (!healthStore) return;
+  try {
+    const dir = path.dirname(PROVIDER_HEALTH_FILE);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${PROVIDER_HEALTH_FILE}.tmp`;
+    const payload: ProviderHealthStoreFile = {
+      utcDay: healthStoreDay,
+      entries: healthStore,
+    };
+    fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf-8');
+    fs.renameSync(tmp, PROVIDER_HEALTH_FILE);
+  } catch {
+    // Non-fatal persistence failure
+  }
+}
+
+function getProviderHealthSnapshot(): Record<ProviderIdServer, ProviderHealthEntryServer> {
+  const store = ensureHealthStoreLoaded();
+  const now = Date.now();
+  let dirty = false;
+  const out = {} as Record<ProviderIdServer, ProviderHealthEntryServer>;
+
+  for (const p of PROVIDER_IDS) {
+    const configured = isProviderConfigured(p);
+    const entry = store[p];
+    entry.configured = configured;
+    if (!configured) {
+      entry.state = 'unconfigured';
+    } else if (entry.state === 'unconfigured') {
+      entry.state = 'ok';
+    } else if (
+      (entry.state === 'rate_limited' || entry.state === 'daily_limit') &&
+      typeof entry.resetAt === 'number' &&
+      now >= entry.resetAt
+    ) {
+      entry.state = 'ok';
+      entry.errorCode = null;
+      entry.message = null;
+      entry.resetAt = null;
+      dirty = true;
+    }
+    out[p] = { ...entry };
+  }
+
+  if (dirty) persistHealthStore();
+  return out;
+}
+
+function recordProviderSuccess(provider: ProviderIdServer): void {
+  const store = ensureHealthStoreLoaded();
+  const now = Date.now();
+  const entry = store[provider];
+  entry.configured = true;
+  entry.state = 'ok';
+  entry.errorCode = null;
+  entry.message = null;
+  entry.resetAt = null;
+  entry.okCountToday += 1;
+  entry.lastSuccessAt = now;
+  entry.updatedAt = now;
+  persistHealthStore();
+}
+
+function recordProviderFailure(
+  provider: ProviderIdServer,
+  opts: {
+    errorCode: string;
+    message: string;
+    rateLimited?: boolean;
+    dailyLimit?: boolean;
+    resetAt?: number | null;
+  }
+): void {
+  const store = ensureHealthStoreLoaded();
+  const now = Date.now();
+  const entry = store[provider];
+  entry.configured = isProviderConfigured(provider);
+  entry.errorCode = opts.errorCode.slice(0, 64);
+  entry.message = opts.message.slice(0, 220);
+  entry.lastErrorAt = now;
+  entry.updatedAt = now;
+
+  if (!entry.configured) {
+    entry.state = 'unconfigured';
+    entry.resetAt = null;
+  } else if (opts.dailyLimit) {
+    entry.state = 'daily_limit';
+    entry.rateLimitCountToday += 1;
+    entry.resetAt = opts.resetAt ?? getNextUtcMidnightMs(now);
+  } else if (opts.rateLimited) {
+    // Keep existing daily_limit intact if already exhausted today
+    if (entry.state !== 'daily_limit') {
+      entry.state = 'rate_limited';
+      entry.resetAt = opts.resetAt ?? now + 60_000;
+    }
+    entry.rateLimitCountToday += 1;
+  } else {
+    if (entry.state !== 'daily_limit') {
+      entry.state = 'error';
+    }
+    entry.errorCountToday += 1;
+  }
+  persistHealthStore();
+}
+
+function parseRateLimitResetHeader(val: string | null): number | null {
+  if (!val) return null;
+  const num = Number(val.trim());
+  if (!Number.isFinite(num) || num <= 0) return null;
+  // Epoch ms vs epoch seconds
+  if (num > 1e12) return num;
+  if (num > 1e9) return num * 1000;
+  return null;
+}
+
+function detectUpstreamLimit(
+  provider: ProviderIdServer,
+  status: number,
+  bodyText: string,
+  headers?: Headers
+): { rateLimited: boolean; dailyLimit: boolean; resetAt: number | null } {
+  const lower = bodyText.toLowerCase();
+  const isDailyText =
+    lower.includes('daily free allocation') ||
+    lower.includes('free allocation') ||
+    lower.includes('neurons') ||
+    lower.includes('free-models-per-day') ||
+    lower.includes('per day') ||
+    lower.includes('per-day') ||
+    lower.includes('daily limit') ||
+    lower.includes('generaterequestsperday') ||
+    lower.includes('4006') ||
+    (provider === 'google' && lower.includes('resource_exhausted') && lower.includes('quota')) ||
+    (provider === 'nvidia' && (lower.includes('credits') || lower.includes('quota')));
+
+  const headerReset = parseRateLimitResetHeader(headers?.get('x-ratelimit-reset') ?? null);
+  const retryAfterSec = Number(headers?.get('retry-after') ?? '');
+  const retryReset =
+    Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? Date.now() + retryAfterSec * 1000 : null;
+
+  const is429 = status === 429 || lower.includes('rate limit') || lower.includes('resource_exhausted');
+  if (isDailyText && (is429 || status === 402 || status === 403 || status === 400 || lower.includes('4006'))) {
+    return {
+      rateLimited: true,
+      dailyLimit: true,
+      resetAt: headerReset ?? getNextUtcMidnightMs(),
+    };
+  }
+  if (is429) {
+    return {
+      rateLimited: true,
+      dailyLimit: false,
+      resetAt: retryReset ?? headerReset ?? Date.now() + 60_000,
+    };
+  }
+  return { rateLimited: false, dailyLimit: false, resetAt: null };
 }
 
 let cachedGeminiClient: { key: string; client: GoogleGenAI } | null = null;
@@ -394,8 +686,11 @@ async function callCloudflareWorkersAi(
   });
 
   if (!resp.ok) {
-    const statusMsg =
-      resp.status === 403
+    const rawErr = await resp.text().catch(() => '');
+    const limit = detectUpstreamLimit('cloudflare', resp.status, rawErr, resp.headers);
+    const statusMsg = limit.dailyLimit
+      ? 'Cloudflare Workers AI の日次無料枠（Neurons）を使い切りました。日本時間 9:00（UTC 0:00）頃にリセットされます。'
+      : resp.status === 403
         ? 'Cloudflare 無料プランでこのモデルが制限されているか、トークン権限が不足しています。'
         : resp.status === 410
           ? '指定された Cloudflare モデルは提供終了しました。モデル編成から別のモデルを選んでください。'
@@ -403,8 +698,11 @@ async function callCloudflareWorkersAi(
             ? 'Cloudflare Workers AI の無料枠レート制限に達しました。'
             : `Cloudflare API がエラー(${resp.status})を返しました。`;
     throw Object.assign(new Error(statusMsg), {
-      code: `CF_HTTP_${resp.status}`,
+      code: limit.dailyLimit ? 'CF_DAILY_LIMIT' : `CF_HTTP_${resp.status}`,
       status: resp.status >= 400 && resp.status < 600 ? resp.status : 502,
+      rateLimited: limit.rateLimited,
+      dailyLimit: limit.dailyLimit,
+      resetAt: limit.resetAt,
     });
   }
 
@@ -491,17 +789,23 @@ async function callOpenRouterOnce(
   });
 
   if (!resp.ok) {
+    const rawErr = await resp.text().catch(() => '');
+    const limit = detectUpstreamLimit('openrouter', resp.status, rawErr, resp.headers);
     const retryAfterSec = Number(resp.headers.get('retry-after') ?? '');
-    const statusMsg =
-      resp.status === 429
-        ? 'OpenRouter 無料モデルのレート制限（20回/分または日次上限）に達しました。少し待つか別モデルを選んでください。'
+    const statusMsg = limit.dailyLimit
+      ? 'OpenRouter 無料モデルの日次上限に達しました。日本時間 9:00（UTC 0:00）頃にリセットされます。'
+      : resp.status === 429
+        ? 'OpenRouter 無料モデルのレート制限（20回/分）に達しました。少し待つか別モデルを選んでください。'
         : resp.status === 404
           ? '指定された OpenRouter 無料モデルは現在利用できません。openrouter/free など別モデルをお試しください。'
           : `OpenRouter API がエラー(${resp.status})を返しました。`;
     throw Object.assign(new Error(statusMsg), {
-      code: `OR_HTTP_${resp.status}`,
+      code: limit.dailyLimit ? 'OR_DAILY_LIMIT' : `OR_HTTP_${resp.status}`,
       status: resp.status >= 400 && resp.status < 600 ? resp.status : 502,
       retryAfterMs: Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? Math.min(4000, retryAfterSec * 1000) : 0,
+      rateLimited: limit.rateLimited,
+      dailyLimit: limit.dailyLimit,
+      resetAt: limit.resetAt,
     });
   }
 
@@ -596,21 +900,39 @@ async function callGoogleAiStudio(
     });
   }
 
-  const interaction = await client.interactions.create({
-    model: modelId,
-    system_instruction: systemPrompt,
-    input: userPrompt,
-    store: false,
-  });
-
-  const text = (interaction.output_text ?? '').trim();
-  if (!text) {
-    throw Object.assign(new Error(`Google AI Studio API から空の応答が返されました (model=${modelId})。`), {
-      code: 'GM_EMPTY_RESPONSE',
-      status: 502,
+  try {
+    const interaction = await client.interactions.create({
+      model: modelId,
+      system_instruction: systemPrompt,
+      input: userPrompt,
+      store: false,
     });
+
+    const text = (interaction.output_text ?? '').trim();
+    if (!text) {
+      throw Object.assign(new Error(`Google AI Studio API から空の応答が返されました (model=${modelId})。`), {
+        code: 'GM_EMPTY_RESPONSE',
+        status: 502,
+      });
+    }
+    return { text, usedModel: modelId };
+  } catch (err) {
+    const e = err as Error & { code?: string; status?: number };
+    const limit = detectUpstreamLimit('google', e.status ?? 0, e.message ?? '');
+    if (limit.dailyLimit) {
+      throw Object.assign(
+        new Error('Google AI Studio (Gemma) の日次クォータ上限に達しました。時間をおいて再試行してください。'),
+        { code: 'GM_DAILY_LIMIT', status: 429, rateLimited: true, dailyLimit: true, resetAt: limit.resetAt }
+      );
+    }
+    if (limit.rateLimited) {
+      throw Object.assign(
+        new Error('Google AI Studio のレート制限に達しました。少し待ってから再試行してください。'),
+        { code: 'GM_HTTP_429', status: 429, rateLimited: true, dailyLimit: false, resetAt: limit.resetAt }
+      );
+    }
+    throw err;
   }
-  return { text, usedModel: modelId };
 }
 
 async function callNvidiaNimOnce(
@@ -646,8 +968,11 @@ async function callNvidiaNimOnce(
   });
 
   if (!resp.ok) {
-    const statusMsg =
-      resp.status === 401 || resp.status === 403
+    const rawErr = await resp.text().catch(() => '');
+    const limit = detectUpstreamLimit('nvidia', resp.status, rawErr, resp.headers);
+    const statusMsg = limit.dailyLimit
+      ? 'NVIDIA NIM の無料枠・日次上限に達しました。時間をおいて再試行してください。'
+      : resp.status === 401 || resp.status === 403
         ? 'NVIDIA_API_KEY が無効か、このモデルの利用権限がありません。'
         : resp.status === 404 || resp.status === 410
           ? '指定された NVIDIA モデルは提供終了または現在利用できません。モデル編成から別モデルをお試しください。'
@@ -655,8 +980,11 @@ async function callNvidiaNimOnce(
             ? 'NVIDIA NIM の無料枠レート制限に達しました。少し待ってから再試行してください。'
             : `NVIDIA API がエラー(${resp.status})を返しました。`;
     throw Object.assign(new Error(statusMsg), {
-      code: `NV_HTTP_${resp.status}`,
+      code: limit.dailyLimit ? 'NV_DAILY_LIMIT' : `NV_HTTP_${resp.status}`,
       status: resp.status >= 400 && resp.status < 600 ? resp.status : 502,
+      rateLimited: limit.rateLimited,
+      dailyLimit: limit.dailyLimit,
+      resetAt: limit.resetAt,
     });
   }
 
@@ -725,8 +1053,9 @@ async function callNvidiaNim(
 }
 
 const MATCHES_DATA_DIR = path.resolve(__dirname, 'data');
-const MATCHES_FILE_PATH = path.resolve(MATCHES_DATA_DIR, 'matches.json');
-const MAX_SERVER_MATCHES = 200;
+const LEGACY_MATCHES_FILE_PATH = path.resolve(MATCHES_DATA_DIR, 'matches.json');
+const MATCHES_DIR = path.resolve(MATCHES_DATA_DIR, 'matches');
+const MAX_SERVER_MATCHES = 500;
 const ALLOWED_MODES = new Set([
   'all_versus',
   'tri_versus',
@@ -759,26 +1088,115 @@ const ALLOWED_ROLES = new Set([
 ]);
 const ALLOWED_LOG_CATEGORIES = new Set(['discussion', 'vote', 'night', 'system']);
 
-function loadServerMatches(): Array<Record<string, unknown>> {
+function ensureMatchesDir(): void {
+  fs.mkdirSync(MATCHES_DIR, { recursive: true });
+}
+
+function getSafeMatchId(rawId: unknown): string | null {
+  if (typeof rawId !== 'string') return null;
+  if (!/^[a-zA-Z0-9_-]{1,80}$/.test(rawId)) return null;
+  return rawId;
+}
+
+function getMatchFilePath(entry: Record<string, unknown>): string {
+  const id = getSafeMatchId(entry.id);
+  if (!id) throw new Error('Invalid match id.');
+  const ts =
+    typeof entry.endedAt === 'number' && Number.isFinite(entry.endedAt)
+      ? entry.endedAt
+      : Date.now();
+  const datePart = new Date(ts).toISOString().slice(0, 10);
+  const fileName = `${datePart}_${id}.json`;
+  const target = path.resolve(MATCHES_DIR, fileName);
+  if (!target.startsWith(MATCHES_DIR + path.sep)) {
+    throw new Error('Invalid storage path.');
+  }
+  return target;
+}
+
+function removeExistingMatchFilesForId(id: string, keepPath?: string): void {
+  if (!fs.existsSync(MATCHES_DIR)) return;
+  for (const name of fs.readdirSync(MATCHES_DIR)) {
+    if (!name.endsWith('.json')) continue;
+    if (name === `${id}.json` || name.endsWith(`_${id}.json`)) {
+      const fullPath = path.resolve(MATCHES_DIR, name);
+      if (fullPath !== keepPath && fullPath.startsWith(MATCHES_DIR + path.sep)) {
+        fs.unlinkSync(fullPath);
+      }
+    }
+  }
+}
+
+function writeSingleMatchFile(entry: Record<string, unknown>): string {
+  ensureMatchesDir();
+  const id = getSafeMatchId(entry.id);
+  if (!id) throw new Error('Invalid match id.');
+  const target = getMatchFilePath(entry);
+  removeExistingMatchFilesForId(id, target);
+  const tmpPath = `${target}.tmp`;
+  fs.writeFileSync(tmpPath, `${JSON.stringify(entry, null, 2)}\n`, 'utf-8');
+  fs.renameSync(tmpPath, target);
+  return target;
+}
+
+function migrateLegacyMatchesFileIfNeeded(): void {
+  if (!fs.existsSync(LEGACY_MATCHES_FILE_PATH)) return;
   try {
-    if (!fs.existsSync(MATCHES_FILE_PATH)) return [];
-    const raw = fs.readFileSync(MATCHES_FILE_PATH, 'utf-8');
+    const raw = fs.readFileSync(LEGACY_MATCHES_FILE_PATH, 'utf-8');
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return;
+    ensureMatchesDir();
+    let migrated = 0;
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (!getSafeMatchId(rec.id)) continue;
+      writeSingleMatchFile(rec);
+      migrated++;
+    }
+    if (migrated === parsed.length) {
+      fs.unlinkSync(LEGACY_MATCHES_FILE_PATH);
+    }
+  } catch {
+    // Keep legacy file intact if migration fails unexpectedly
+  }
+}
+
+function loadServerMatches(): Array<Record<string, unknown>> {
+  migrateLegacyMatchesFileIfNeeded();
+  try {
+    if (!fs.existsSync(MATCHES_DIR)) return [];
+    const files = fs.readdirSync(MATCHES_DIR).filter((name) => name.endsWith('.json'));
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const name of files) {
+      const fullPath = path.resolve(MATCHES_DIR, name);
+      if (!fullPath.startsWith(MATCHES_DIR + path.sep)) continue;
+      try {
+        const raw = fs.readFileSync(fullPath, 'utf-8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && typeof (parsed as Record<string, unknown>).id === 'string') {
+          const rec = parsed as Record<string, unknown>;
+          byId.set(String(rec.id), rec);
+        }
+      } catch {
+        // Skip unreadable/corrupted individual match file without breaking archive
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => Number(b.endedAt ?? 0) - Number(a.endedAt ?? 0));
   } catch {
     return [];
   }
 }
 
-function writeServerMatches(entries: Array<Record<string, unknown>>): void {
-  fs.mkdirSync(MATCHES_DATA_DIR, { recursive: true });
-  const target = MATCHES_FILE_PATH;
-  if (!target.startsWith(MATCHES_DATA_DIR + path.sep)) {
-    throw new Error('Invalid storage path.');
+function clearAllServerMatchFiles(): void {
+  if (!fs.existsSync(MATCHES_DIR)) return;
+  for (const name of fs.readdirSync(MATCHES_DIR)) {
+    if (!name.endsWith('.json') && !name.endsWith('.json.tmp')) continue;
+    const fullPath = path.resolve(MATCHES_DIR, name);
+    if (fullPath.startsWith(MATCHES_DIR + path.sep)) {
+      fs.unlinkSync(fullPath);
+    }
   }
-  const tmpPath = `${target}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(entries.slice(0, MAX_SERVER_MATCHES), null, 2), 'utf-8');
-  fs.renameSync(tmpPath, target);
 }
 
 function validateMatchEntry(raw: unknown): Record<string, unknown> | null {
@@ -909,10 +1327,88 @@ function validateMatchEntry(raw: unknown): Record<string, unknown> | null {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '256kb' }));
+  const defaultJsonParser = express.json({ limit: '256kb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/matches/import') {
+      next();
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
 
   app.get('/api/providers/status', (_req, res) => {
-    res.json(getProviderStatus());
+    res.json({
+      ...getProviderStatus(),
+      health: getProviderHealthSnapshot(),
+    });
+  });
+
+  app.get('/api/providers/health', (_req, res) => {
+    res.json({
+      ok: true,
+      utcDay: getUtcDayKey(),
+      health: getProviderHealthSnapshot(),
+    });
+  });
+
+  app.post('/api/providers/check', async (req, res) => {
+    const provider = (req.body as { provider?: unknown })?.provider;
+    if (
+      provider !== 'cloudflare' &&
+      provider !== 'openrouter' &&
+      provider !== 'nvidia' &&
+      provider !== 'google'
+    ) {
+      res.status(400).json({ ok: false, message: '未対応のプロバイダーです。' });
+      return;
+    }
+
+    if (!isProviderConfigured(provider)) {
+      res.json({ ok: true, provider, health: getProviderHealthSnapshot() });
+      return;
+    }
+
+    const pingModel =
+      provider === 'cloudflare'
+        ? '@cf/meta/llama-3.1-8b-instruct-fast'
+        : provider === 'nvidia'
+          ? 'nvidia/nemotron-3.5-lightning-30b-a3b'
+          : provider === 'google'
+            ? 'gemma-4-26b-a4b-it'
+            : 'openrouter/free';
+
+    try {
+      if (provider === 'cloudflare') {
+        await callCloudflareWorkersAi(pingModel, 'Reply OK.', 'OK');
+      } else if (provider === 'nvidia') {
+        await callNvidiaNimOnce(pingModel, 'Reply OK.', 'OK');
+      } else if (provider === 'google') {
+        await callGoogleAiStudio(pingModel, 'Reply OK.', 'OK');
+      } else {
+        await callOpenRouterOnce(pingModel, 'Reply OK.', 'OK', 12000);
+      }
+      recordProviderSuccess(provider);
+      res.json({ ok: true, provider, health: getProviderHealthSnapshot() });
+    } catch (err) {
+      const e = err as Error & {
+        code?: string;
+        status?: number;
+        rateLimited?: boolean;
+        dailyLimit?: boolean;
+        resetAt?: number | null;
+      };
+      const isTimeout = e.name === 'TimeoutError' || e.name === 'AbortError';
+      const rateLimited = Boolean(e.rateLimited || e.status === 429);
+      const dailyLimit = Boolean(e.dailyLimit);
+      recordProviderFailure(provider, {
+        errorCode: isTimeout ? 'TIMEOUT' : e.code ?? 'UPSTREAM_ERROR',
+        message: isTimeout ? '応答タイムアウト' : e.message || '接続チェックに失敗しました。',
+        rateLimited,
+        dailyLimit,
+        resetAt: e.resetAt ?? null,
+      });
+      res.json({ ok: true, provider, health: getProviderHealthSnapshot() });
+    }
   });
 
   app.get('/api/models', async (_req, res) => {
@@ -926,12 +1422,68 @@ async function startServer() {
       nvidia,
       google: CURATED_GOOGLE_MODELS,
       status: getProviderStatus(),
+      health: getProviderHealthSnapshot(),
     });
   });
+
+  migrateLegacyMatchesFileIfNeeded();
 
   app.get('/api/matches', (_req, res) => {
     const entries = loadServerMatches();
     res.json({ ok: true, entries });
+  });
+
+  app.get('/api/matches/export', (_req, res) => {
+    const entries = loadServerMatches();
+    const dateSlug = new Date().toISOString().slice(0, 10);
+    const payload = {
+      format: 'gekka-jinro-archive',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      count: entries.length,
+      matches: entries,
+    };
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="gekka-jinro-matches-${dateSlug}.json"`);
+    res.send(JSON.stringify(payload, null, 2));
+  });
+
+  app.post('/api/matches/import', express.json({ limit: '5mb' }), (req, res) => {
+    const body = req.body as unknown;
+    const rawList = Array.isArray(body)
+      ? body
+      : body && typeof body === 'object'
+        ? Array.isArray((body as Record<string, unknown>).matches)
+          ? ((body as Record<string, unknown>).matches as unknown[])
+          : Array.isArray((body as Record<string, unknown>).entries)
+            ? ((body as Record<string, unknown>).entries as unknown[])
+            : null
+        : null;
+
+    if (!rawList) {
+      res.status(400).json({ ok: false, message: '対局JSON配列、または matches 配列を含む形式で指定してください。' });
+      return;
+    }
+
+    let imported = 0;
+    let skipped = 0;
+    for (const rawItem of rawList.slice(0, MAX_SERVER_MATCHES)) {
+      const validated = validateMatchEntry(rawItem);
+      if (!validated) {
+        skipped++;
+        continue;
+      }
+      writeSingleMatchFile(validated);
+      imported++;
+    }
+
+    if (imported === 0) {
+      res.status(400).json({ ok: false, message: '取り込み可能な有効な対局データが見つかりませんでした。' });
+      return;
+    }
+
+    const updated = loadServerMatches();
+    res.json({ ok: true, imported, skipped, total: updated.length, entries: updated });
   });
 
   app.post('/api/matches', (req, res) => {
@@ -940,16 +1492,18 @@ async function startServer() {
       res.status(400).json({ ok: false, message: '対局データの形式が正しくありません。' });
       return;
     }
-    const existing = loadServerMatches().filter((e) => e.id !== validated.id);
-    const updated = [validated, ...existing]
-      .sort((a, b) => Number(b.endedAt ?? 0) - Number(a.endedAt ?? 0))
-      .slice(0, MAX_SERVER_MATCHES);
-    writeServerMatches(updated);
-    res.status(201).json({ ok: true, entry: validated, total: updated.length });
+    const filePath = writeSingleMatchFile(validated);
+    const updated = loadServerMatches();
+    res.status(201).json({
+      ok: true,
+      entry: validated,
+      file: path.relative(__dirname, filePath),
+      total: updated.length,
+    });
   });
 
   app.delete('/api/matches', (_req, res) => {
-    writeServerMatches([]);
+    clearAllServerMatchFiles();
     res.json({ ok: true, total: 0 });
   });
 
@@ -1018,6 +1572,7 @@ async function startServer() {
               : await callOpenRouter(modelId, systemPrompt, userPrompt);
 
       const parsed = parseAiTurnOutput(upstream.text, validTargetIds, requiresTarget);
+      recordProviderSuccess(provider);
       res.json({
         ok: true,
         provider,
@@ -1026,7 +1581,13 @@ async function startServer() {
         latencyMs: Date.now() - startMs,
       });
     } catch (err) {
-      const e = err as Error & { code?: string; status?: number };
+      const e = err as Error & {
+        code?: string;
+        status?: number;
+        rateLimited?: boolean;
+        dailyLimit?: boolean;
+        resetAt?: number | null;
+      };
       const rawStatus = typeof e.status === 'number' ? e.status : 502;
       const statusCode = rawStatus >= 400 && rawStatus < 600 ? rawStatus : 502;
       const providerLabel =
@@ -1037,22 +1598,35 @@ async function startServer() {
             : provider === 'google'
               ? 'Google AI'
               : 'OpenRouter';
-      const safeMessage =
-        e.name === 'TimeoutError' || e.name === 'AbortError'
-          ? `${providerLabel} の応答がタイムアウトしました。`
-          : e.message || 'AIモデル呼び出しに失敗しました。';
+      const isTimeout = e.name === 'TimeoutError' || e.name === 'AbortError';
+      const safeMessage = isTimeout
+        ? `${providerLabel} の応答がタイムアウトしました。`
+        : e.message || 'AIモデル呼び出しに失敗しました。';
+      const dailyLimit = Boolean(e.dailyLimit);
       const rateLimited =
+        dailyLimit ||
+        Boolean(e.rateLimited) ||
         statusCode === 429 ||
         e.code === 'OR_HTTP_429' ||
         e.code === 'CF_HTTP_429' ||
-        e.code === 'NV_HTTP_429';
+        e.code === 'NV_HTTP_429' ||
+        e.code === 'GM_HTTP_429';
+      recordProviderFailure(provider, {
+        errorCode: isTimeout ? 'TIMEOUT' : e.code ?? 'UPSTREAM_ERROR',
+        message: safeMessage,
+        rateLimited,
+        dailyLimit,
+        resetAt: e.resetAt ?? null,
+      });
       res.status(statusCode).json({
         ok: false,
         provider,
         modelId,
-        errorCode: e.code ?? 'UPSTREAM_ERROR',
+        errorCode: isTimeout ? 'TIMEOUT' : e.code ?? 'UPSTREAM_ERROR',
         message: safeMessage,
         rateLimited,
+        dailyLimit,
+        resetAt: e.resetAt ?? null,
         latencyMs: Date.now() - startMs,
       });
     }

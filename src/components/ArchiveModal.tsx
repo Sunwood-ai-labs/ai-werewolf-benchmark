@@ -1,22 +1,51 @@
-import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp, History, Trash2, Users, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import {
+  Download,
+  History,
+  MoreHorizontal,
+  Trash2,
+  Upload,
+  Users,
+  X,
+} from 'lucide-react';
+import { downloadArchiveJson, parseImportedArchiveJson } from '../game/archive';
 import { MODEL_FAMILY_META, PROVIDER_META, ROLE_META, VILLAGE_PRESETS, getModelFamily } from '../game/models';
-import type { MatchArchiveEntry } from '../game/types';
+import type { MatchArchiveEntry, RoleId } from '../game/types';
 import { LogPanel } from './LogPanel';
+
+interface ArchiveImportResult {
+  ok: boolean;
+  imported?: number;
+  skipped?: number;
+  total?: number;
+  message?: string;
+}
 
 interface ArchiveModalProps {
   entries: MatchArchiveEntry[];
   initialMatchId?: string | null;
   onClose: () => void;
   onClearAll: () => void;
+  onImportEntries: (entries: MatchArchiveEntry[]) => Promise<ArchiveImportResult>;
 }
 
-function getDeathLabel(alive: boolean, deathDay: number | null, deathCause: MatchArchiveEntry['players'][number]['deathCause']): string {
+function getDeathLabel(
+  alive: boolean,
+  deathDay: number | null,
+  deathCause: MatchArchiveEntry['players'][number]['deathCause']
+): string {
   if (alive) return '生存';
-  if (deathCause === 'exiled') return `${deathDay ?? '?'}日 追放`;
-  if (deathCause === 'cursed') return `${deathDay ?? '?'}日 呪殺`;
-  if (deathCause === 'shot') return `${deathDay ?? '?'}日 道連れ`;
-  return `${deathDay ?? '?'}日 襲撃`;
+  if (deathCause === 'exiled') return `${deathDay ?? '?'}日追放`;
+  if (deathCause === 'cursed') return `${deathDay ?? '?'}日呪殺`;
+  if (deathCause === 'shot') return `${deathDay ?? '?'}日道連`;
+  return `${deathDay ?? '?'}日襲撃`;
+}
+
+function getRolePillClass(role: RoleId): string {
+  const faction = ROLE_META[role].faction;
+  if (faction === 'werewolf') return 'bg-[#3A191F] text-[#F59EA3]';
+  if (faction === 'fox') return 'bg-[#2C1A3E] text-[#D2AEFF]';
+  return 'bg-[#272216] text-[#F5D68E]';
 }
 
 function getWinnerMeta(winner: MatchArchiveEntry['winner']) {
@@ -26,22 +55,80 @@ function getWinnerMeta(winner: MatchArchiveEntry['winner']) {
   if (winner === 'fox') {
     return { label: '妖狐勝利', fullLabel: '妖狐陣営の勝利', textClass: 'text-[#C79BFF]' };
   }
-  return { label: '人狼勝利', fullLabel: '人狼陣営の勝利', textClass: 'text-[#F0888C]' };
+  return { label: '人狼勝利', fullLabel: '人狼陣営の勝利', textClass: 'text-[#F09296]' };
 }
 
-export function ArchiveModal({ entries, initialMatchId, onClose, onClearAll }: ArchiveModalProps) {
+export function ArchiveModal({
+  entries,
+  initialMatchId,
+  onClose,
+  onClearAll,
+  onImportEntries,
+}: ArchiveModalProps) {
   const [selectedId, setSelectedId] = useState<string>(initialMatchId || entries[0]?.id || '');
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [showMobileMatches, setShowMobileMatches] = useState<boolean>(false);
   const [showRoster, setShowRoster] = useState<boolean>(false);
+  const [showMenu, setShowMenu] = useState<boolean>(false);
   const [confirmClear, setConfirmClear] = useState<boolean>(false);
+  const [importing, setImporting] = useState<boolean>(false);
+  const [transferMsg, setTransferMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const active = entries.find((e) => e.id === selectedId) ?? entries[0] ?? null;
 
-  // Keyboard navigation: J next match, K previous match
+  const handleExportJson = () => {
+    if (entries.length === 0) return;
+    downloadArchiveJson(entries);
+    setTransferMsg({ kind: 'ok', text: `${entries.length}件をJSONで書き出しました。` });
+    setShowMenu(false);
+  };
+
+  const handleTriggerImport = () => {
+    setTransferMsg(null);
+    setShowMenu(false);
+    fileInputRef.current?.click();
+  };
+
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImporting(true);
+    setTransferMsg(null);
+    try {
+      const text = await file.text();
+      const parsedEntries = parseImportedArchiveJson(text);
+      const res = await onImportEntries(parsedEntries);
+      if (res.ok) {
+        const skipNote = res.skipped ? `（不正${res.skipped}件除外）` : '';
+        setTransferMsg({
+          kind: 'ok',
+          text: `${res.imported ?? 0}件を取込${skipNote}・合計${res.total ?? entries.length}件`,
+        });
+      } else {
+        setTransferMsg({ kind: 'err', text: res.message ?? '読み込みに失敗しました。' });
+      }
+    } catch {
+      setTransferMsg({ kind: 'err', text: 'JSONの形式が正しくありません。' });
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  // Keyboard navigation: Esc closes menu/modal, J next match, K previous match
   useEffect(() => {
-    if (entries.length <= 1) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        if (confirmClear) setConfirmClear(false);
+        else if (showMenu) setShowMenu(false);
+        else if (showMobileMatches) setShowMobileMatches(false);
+        else if (showRoster) setShowRoster(false);
+        else onClose();
+        return;
+      }
+      if (entries.length <= 1) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
       const idx = entries.findIndex((item) => item.id === (active?.id ?? ''));
@@ -58,7 +145,7 @@ export function ArchiveModal({ entries, initialMatchId, onClose, onClearAll }: A
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [entries, active?.id]);
+  }, [entries, active?.id, confirmClear, showMenu, showMobileMatches, showRoster, onClose]);
 
   const activePresetLabel = active?.villagePreset
     ? VILLAGE_PRESETS[active.villagePreset]?.shortLabel ?? `${active.players.length}人村`
@@ -70,7 +157,7 @@ export function ArchiveModal({ entries, initialMatchId, onClose, onClearAll }: A
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#06080E]/90 backdrop-blur-sm p-0 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#06090F]/92 backdrop-blur-sm p-0 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="archive-modal-title"
@@ -78,177 +165,148 @@ export function ArchiveModal({ entries, initialMatchId, onClose, onClearAll }: A
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full h-[100dvh] sm:h-[90vh] sm:max-w-7xl sm:rounded-2xl sm:border sm:border-[#F6F0E4]/14 bg-[#0D111A] shadow-2xl flex flex-col overflow-hidden">
-        {/* Ultra-compact Single-Row Header (maximizes vertical reading area!) */}
-        <header className="px-3.5 sm:px-6 py-2.5 border-b border-[#F6F0E4]/10 flex items-center justify-between gap-2 shrink-0 bg-[#121622]">
-          <div className="flex items-center gap-2 min-w-0">
+      <div className="w-full h-[100dvh] sm:h-[90vh] sm:max-w-7xl rounded-none sm:rounded-2xl sm:border sm:border-[#F6F0E4]/14 bg-[#0D111A] shadow-2xl flex flex-col overflow-hidden">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={(e) => {
+            void handleFileChange(e);
+          }}
+        />
+
+        {/* Ultra-slim Single-Row Header */}
+        <header className="relative px-3.5 sm:px-5 h-12 border-b border-[#F6F0E4]/10 flex items-center justify-between gap-2 shrink-0 bg-[#121622]">
+          <div className="flex items-center gap-2.5 min-w-0">
             <h2
               id="archive-modal-title"
-              className="sr-only sm:not-sr-only font-display text-base sm:text-lg font-bold text-[#F6F0E4] whitespace-nowrap"
+              className="font-display text-sm sm:text-base font-bold text-[#F6F0E4] whitespace-nowrap"
             >
               対局記録
             </h2>
-
-            {/* Mobile: sleek inline match switcher pill replacing 140px of stacked chrome */}
-            {active && activeWinner && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowMobileMatches((v) => !v);
-                  setShowRoster(false);
-                }}
-                aria-expanded={showMobileMatches}
-                className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#1B2233] text-xs font-medium min-h-[40px] min-w-0 max-w-full"
-              >
-                <History className="w-3.5 h-3.5 text-[#F0C975] shrink-0" aria-hidden="true" />
-                <span className={`font-semibold whitespace-nowrap ${activeWinner.textClass}`}>
-                  {activeWinner.label}
-                </span>
-                <span className="text-[#F6F0E4]/30" aria-hidden="true">·</span>
-                <span className="text-[#D8D0C0] font-mono-tabular whitespace-nowrap truncate">
-                  {active.players.length}人/{active.totalDays}日
-                </span>
-                {showMobileMatches ? (
-                  <ChevronUp className="w-3.5 h-3.5 text-[#A6B0C3] shrink-0" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5 text-[#A6B0C3] shrink-0" aria-hidden="true" />
-                )}
-              </button>
+            {activeWinner && (
+              <span className={`lg:hidden text-xs font-bold whitespace-nowrap ${activeWinner.textClass}`}>
+                {activeWinner.label}
+              </span>
             )}
-
-            <span className="hidden lg:inline font-mono-tabular text-xs text-[#A6B0C3] whitespace-nowrap">
-              {entries.length}件保存済み · J/Kで切替
+            <span className="hidden lg:inline font-mono-tabular text-xs text-[#A8B4C9] whitespace-nowrap">
+              {entries.length}件 · J/Kで切替 · Escで閉じる
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             {active && (
               <button
                 type="button"
                 onClick={() => {
                   setShowRoster((v) => !v);
                   setShowMobileMatches(false);
+                  setShowMenu(false);
                 }}
                 aria-expanded={showRoster}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap min-h-[40px] sm:min-h-[34px] ${
+                className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap min-h-[34px] ${
                   showRoster
                     ? 'bg-[#F0C975]/20 text-[#F5D68E]'
-                    : 'text-[#C8D0DF] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/8'
+                    : 'text-[#CBD5E1] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/8'
                 }`}
               >
                 <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">参加者 {active.players.length}名</span>
-                <span className="sm:hidden font-mono-tabular">{active.players.length}名</span>
+                <span>参加者 {active.players.length}名</span>
               </button>
             )}
+
+            {/* Overflow Menu (⋯) safely houses JSON export/import & destructive clear */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMenu((v) => !v);
+                  setShowRoster(false);
+                  setShowMobileMatches(false);
+                }}
+                aria-expanded={showMenu}
+                aria-label="管理メニュー"
+                className="w-10 h-10 sm:w-9 sm:h-9 rounded-full text-[#B8C4D8] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/10 transition-colors flex items-center justify-center"
+              >
+                <MoreHorizontal className="w-5 h-5" />
+              </button>
+
+              {showMenu && (
+                <div className="absolute right-0 top-11 z-40 w-56 rounded-xl border border-[#F6F0E4]/14 bg-[#141A28] shadow-2xl p-1.5 space-y-1">
+                  <button
+                    type="button"
+                    onClick={handleExportJson}
+                    disabled={entries.length === 0}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs text-[#F6F0E4] hover:bg-[#212A3E] disabled:opacity-40 text-left min-h-[42px]"
+                  >
+                    <Download className="w-4 h-4 text-[#F0C975] shrink-0" aria-hidden="true" />
+                    <span>バックアップJSON書出</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTriggerImport}
+                    disabled={importing}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs text-[#F6F0E4] hover:bg-[#212A3E] disabled:opacity-40 text-left min-h-[42px]"
+                  >
+                    <Upload className="w-4 h-4 text-[#8AE0D8] shrink-0" aria-hidden="true" />
+                    <span>{importing ? '読込中…' : 'バックアップJSON読込'}</span>
+                  </button>
+                  {entries.length > 0 && (
+                    <div className="pt-1 mt-1 border-t border-[#F6F0E4]/10">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMenu(false);
+                          setConfirmClear(true);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs text-[#F09296] hover:bg-[#D14D52]/14 text-left min-h-[42px]"
+                      >
+                        <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>すべての記録を消去…</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
               onClick={onClose}
               aria-label="対局記録を閉じる"
-              className="p-2 rounded-full text-[#A6B0C3] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/10 transition-colors min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center shrink-0"
+              className="w-10 h-10 sm:w-9 sm:h-9 rounded-full text-[#B8C4D8] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/10 transition-colors flex items-center justify-center shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </header>
 
-        {/* Mobile expandable Match Switcher Drawer (only takes height when opened!) */}
-        {showMobileMatches && active && (
-          <div className="lg:hidden max-h-[60dvh] overflow-y-auto log-scroll bg-[#10141F] border-b border-[#F6F0E4]/14 px-3 py-3 space-y-2 shrink-0">
-            <div className="text-[11px] text-[#A6B0C3] px-1">
-              保存済みの対局（{entries.length}件）
-            </div>
-            <div className="space-y-1.5">
-              {entries.map((item) => {
-                const isSelected = item.id === active.id;
-                const w = getWinnerMeta(item.winner);
-                const dateLabel = new Date(item.endedAt).toLocaleString('ja-JP', {
-                  month: 'numeric',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                });
-                const presetText = item.villagePreset
-                  ? VILLAGE_PRESETS[item.villagePreset]?.shortLabel ?? `${item.players.length}人`
-                  : `${item.players.length}人`;
-
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedId(item.id);
-                      setSelectedPlayerId(null);
-                      setShowMobileMatches(false);
-                    }}
-                    className={`w-full text-left rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 min-h-[48px] transition-colors ${
-                      isSelected
-                        ? 'bg-[#F0C975]/16 shadow-[inset_0_0_0_1px_rgba(240,201,117,0.5)]'
-                        : 'bg-[#171C2B] hover:bg-[#1F2538]'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className={`font-bold ${w.textClass}`}>{w.label}</span>
-                        <span className="font-mono-tabular text-[#D8D0C0]">{presetText}</span>
-                        <span className="font-mono-tabular text-[#A6B0C3]">{item.totalDays}日</span>
-                      </div>
-                      <div className="text-[11px] text-[#8D99B0] font-mono-tabular mt-0.5">
-                        {item.logs.length}件 · {dateLabel}
-                      </div>
-                    </div>
-                    {isSelected && (
-                      <span className="text-[11px] font-medium text-[#F5D68E] shrink-0">表示中</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Safe 2-step delete tucked inside match switcher drawer (zero clutter during reading!) */}
-            <div className="pt-2 border-t border-[#F6F0E4]/10">
-              {confirmClear ? (
-                <div className="rounded-xl bg-[#241518] px-3 py-2.5 flex items-center justify-between gap-2">
-                  <span className="text-xs text-[#F6F0E4]">全{entries.length}件を消去しますか？</span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClear(false)}
-                      className="px-3 py-1.5 rounded-full text-xs text-[#C8D0DF] hover:bg-[#F6F0E4]/10 min-h-[38px]"
-                    >
-                      取消
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmClear(false);
-                        setShowMobileMatches(false);
-                        onClearAll();
-                      }}
-                      className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#D14D52] text-[#FFF] min-h-[38px]"
-                    >
-                      消去
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClear(true)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs text-[#F0888C] hover:bg-[#D14D52]/12 min-h-[42px]"
-                >
-                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>すべての記録を消去</span>
-                </button>
-              )}
-            </div>
+        {/* Inline transfer status banner */}
+        {transferMsg && (
+          <div
+            role="status"
+            className={`px-4 py-1.5 text-xs flex items-center justify-between gap-2 shrink-0 ${
+              transferMsg.kind === 'ok'
+                ? 'bg-[#142626] text-[#9BE6DF]'
+                : 'bg-[#2A1518] text-[#F5A3A8]'
+            }`}
+          >
+            <span>{transferMsg.text}</span>
+            <button
+              type="button"
+              onClick={() => setTransferMsg(null)}
+              aria-label="通知を閉じる"
+              className="p-1 opacity-75 hover:opacity-100"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 
-        {/* Collapsible Participant Filter Chips Drawer (compact, tap to filter speaker!) */}
+        {/* Collapsible Participant Filter Chips Drawer (with Faction-Colored Full Role Pill Badges!) */}
         {showRoster && active && (
-          <div className="max-h-[32dvh] overflow-y-auto log-scroll bg-[#10141F] border-b border-[#F6F0E4]/12 px-3.5 sm:px-6 py-2.5 shrink-0">
+          <div className="max-h-[34dvh] overflow-y-auto log-scroll bg-[#10141F] border-b border-[#F6F0E4]/12 px-3.5 sm:px-5 py-2.5 shrink-0">
             <div className="flex flex-wrap gap-1.5">
               {active.players.map((p) => {
                 const roleMeta = ROLE_META[p.role];
@@ -267,23 +325,24 @@ export function ArchiveModal({ entries, initialMatchId, onClose, onClearAll }: A
                       }
                     }}
                     aria-pressed={isFiltered}
-                    title={`${p.name}（${roleMeta.label}）— ${p.modelLabel} [${providerMeta.shortLabel}]`}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] transition-colors whitespace-nowrap min-h-[38px] sm:min-h-[30px] ${
+                    title={`${p.name}（${roleMeta.label}）— ${p.modelLabel} [${providerMeta.label}]`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11.5px] transition-colors whitespace-nowrap min-h-[40px] sm:min-h-[32px] ${
                       isFiltered
                         ? 'bg-[#F0C975] text-[#141008] font-bold'
-                        : 'bg-[#171C2B] text-[#E7E0D2] hover:bg-[#22293E]'
+                        : 'bg-[#171D2B] text-[#EDE7DA] hover:bg-[#222B3F]'
                     }`}
                   >
                     <span className="font-display font-bold">{p.name}</span>
-                    <span className={isFiltered ? 'text-[#141008]/80' : roleMeta.accentClass}>
-                      {roleMeta.shortLabel}
-                    </span>
-                    <span className={`text-[10px] hidden sm:inline ${isFiltered ? 'text-[#141008]/70' : 'text-[#8D99B0]'}`}>
-                      {p.modelLabel}
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold leading-none ${
+                        isFiltered ? 'bg-[#141008]/16 text-[#141008]' : getRolePillClass(p.role)
+                      }`}
+                    >
+                      {roleMeta.label}
                     </span>
                     <span
                       className={`text-[10px] font-mono-tabular ${
-                        isFiltered ? 'text-[#141008]/75' : p.alive ? 'text-[#8AE0D8]' : 'text-[#F0888C]'
+                        isFiltered ? 'text-[#141008]/75' : p.alive ? 'text-[#8AE0D8]' : 'text-[#F09296]'
                       }`}
                     >
                       {deathText}
@@ -296,12 +355,21 @@ export function ArchiveModal({ entries, initialMatchId, onClose, onClearAll }: A
         )}
 
         {!active ? (
-          <div className="flex-1 flex items-center justify-center text-sm text-[#A6B0C3]">
-            まだ保存された対局記録がありません。
+          <div className="flex-1 flex flex-col items-center justify-center gap-4 px-6 text-center">
+            <p className="text-sm text-[#A8B4C9]">まだ保存された対局記録がありません。</p>
+            <button
+              type="button"
+              onClick={handleTriggerImport}
+              disabled={importing}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#171D2B] hover:bg-[#222B3F] text-xs font-medium text-[#EDE7DA] min-h-[44px]"
+            >
+              <Upload className="w-4 h-4 text-[#8AE0D8]" aria-hidden="true" />
+              <span>{importing ? '読込中…' : 'バックアップJSONを読み込む'}</span>
+            </button>
           </div>
         ) : (
           <div className="flex-1 min-h-0 flex lg:grid lg:grid-cols-[276px_minmax(0,1fr)]">
-            {/* Desktop Left Sidebar */}
+            {/* Desktop Left Sidebar — Clean match list without dangerous red button! */}
             <div className="hidden lg:flex flex-col border-r border-[#F6F0E4]/10 bg-[#0A0D14] min-h-0">
               <div className="flex-1 overflow-y-auto log-scroll p-3 space-y-2">
                 {entries.map((item) => {
@@ -317,7 +385,11 @@ export function ArchiveModal({ entries, initialMatchId, onClose, onClearAll }: A
                     ? VILLAGE_PRESETS[item.villagePreset]?.shortLabel ?? `${item.players.length}人`
                     : `${item.players.length}人`;
                   const families = Array.from(
-                    new Set(item.players.map((p) => MODEL_FAMILY_META[getModelFamily(p.modelId, p.modelLabel)].label.split(' ')[0]))
+                    new Set(
+                      item.players.map((p) =>
+                        MODEL_FAMILY_META[getModelFamily(p.modelId, p.modelLabel)].label.split(' ')[0]
+                      )
+                    )
                   )
                     .slice(0, 3)
                     .join(' · ');
@@ -332,7 +404,7 @@ export function ArchiveModal({ entries, initialMatchId, onClose, onClearAll }: A
                       }}
                       className={`w-full text-left rounded-xl px-3.5 py-3 transition-colors ${
                         isSelected
-                          ? 'bg-[#192030] shadow-[inset_0_0_0_1px_rgba(240,201,117,0.52)]'
+                          ? 'bg-[#1B2335] shadow-[inset_0_0_0_1px_rgba(240,201,117,0.58)]'
                           : 'bg-[#111520] hover:bg-[#171C2B]'
                       }`}
                     >
@@ -340,68 +412,28 @@ export function ArchiveModal({ entries, initialMatchId, onClose, onClearAll }: A
                         <span className={`font-bold whitespace-nowrap ${w.textClass}`}>
                           {w.label}
                         </span>
-                        <span className="font-mono-tabular text-[10px] text-[#8D99B0] whitespace-nowrap">
+                        <span className="font-mono-tabular text-[10.5px] text-[#8E9BB2] whitespace-nowrap">
                           {dateLabel}
                         </span>
                       </div>
                       <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[#D8D0C0] font-mono-tabular">
                         <span>{presetText}</span>
                         <span className="text-[#F6F0E4]/25" aria-hidden="true">·</span>
-                        <span>{item.totalDays}日決着</span>
+                        <span>{item.totalDays}日</span>
                         <span className="text-[#F6F0E4]/25" aria-hidden="true">·</span>
-                        <span className="text-[#8D99B0]">{item.logs.length}件</span>
+                        <span className="text-[#9AA6BD]">{item.logs.length}件</span>
                       </div>
-                      <div className="mt-1 text-[10px] text-[#8D99B0] truncate">
+                      <div className="mt-1 text-[10.5px] text-[#8E9BB2] truncate">
                         {item.source === 'replay' ? 'サンプル棋譜' : families}
                       </div>
                     </button>
                   );
                 })}
               </div>
-
-              {/* Safe 2-step delete anchored bottom of desktop sidebar */}
-              <div className="p-3 border-t border-[#F6F0E4]/10 shrink-0">
-                {confirmClear ? (
-                  <div className="rounded-xl bg-[#241518] p-3 space-y-2">
-                    <p className="text-[11px] text-[#F6F0E4] leading-relaxed">
-                      全{entries.length}件の対局記録を完全に消去しますか？
-                    </p>
-                    <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClear(false)}
-                        className="px-3 py-1.5 rounded-full text-[11px] text-[#C8D0DF] hover:bg-[#F6F0E4]/10"
-                      >
-                        キャンセル
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmClear(false);
-                          onClearAll();
-                        }}
-                        className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-[#D14D52] text-white hover:bg-[#E05D62]"
-                      >
-                        全消去する
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClear(true)}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full text-xs text-[#F0888C]/90 hover:text-[#F0888C] hover:bg-[#D14D52]/12 transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>すべての記録を消去</span>
-                  </button>
-                )}
-              </div>
             </div>
 
-            {/* Reader Workspace: Full vertical space devoted to readable speech bubbles! */}
+            {/* Reader Workspace */}
             <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-              {/* Subtle single-line desktop summary */}
               {activeWinner && (
                 <div className="hidden lg:flex items-center gap-2.5 px-5 py-2 border-b border-[#F6F0E4]/8 bg-[#10141F] text-xs shrink-0">
                   <span className={`font-display font-bold ${activeWinner.textClass}`}>
@@ -410,7 +442,7 @@ export function ArchiveModal({ entries, initialMatchId, onClose, onClearAll }: A
                   <span className="text-[#F6F0E4]/25" aria-hidden="true">·</span>
                   <span className="text-[#D8D0C0]">{activePresetLabel}</span>
                   <span className="text-[#F6F0E4]/25" aria-hidden="true">·</span>
-                  <span className="font-mono-tabular text-[#A6B0C3]">{active.totalDays}日決着</span>
+                  <span className="font-mono-tabular text-[#A8B4C9]">{active.totalDays}日決着</span>
                   {(active.skippedTurns ?? 0) > 0 && (
                     <>
                       <span className="text-[#F6F0E4]/25" aria-hidden="true">·</span>
@@ -439,6 +471,169 @@ export function ArchiveModal({ entries, initialMatchId, onClose, onClearAll }: A
                   resetKey={active.id}
                   frameless
                 />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Mobile Bottom Thumb Dock (44px+ touch targets for one-handed switching!) */}
+        {active && (
+          <nav
+            aria-label="対局記録モバイル操作"
+            className="lg:hidden shrink-0 border-t border-[#F6F0E4]/10 bg-[#121622] px-2 pt-1 pb-[max(0.4rem,env(safe-area-inset-bottom))] grid grid-cols-3 gap-1"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setShowMobileMatches(true);
+                setShowRoster(false);
+                setShowMenu(false);
+              }}
+              className="flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-xl text-[11px] font-medium text-[#E7E0D2] hover:bg-[#1C2334]"
+            >
+              <History className="w-4 h-4 text-[#F0C975]" aria-hidden="true" />
+              <span>対局切替 ({entries.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowRoster((v) => !v);
+                setShowMobileMatches(false);
+                setShowMenu(false);
+              }}
+              aria-pressed={showRoster}
+              className={`flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-xl text-[11px] font-medium ${
+                showRoster ? 'bg-[#F0C975]/18 text-[#F5D68E]' : 'text-[#E7E0D2] hover:bg-[#1C2334]'
+              }`}
+            >
+              <Users className="w-4 h-4" aria-hidden="true" />
+              <span>参加者 ({active.players.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-xl text-[11px] font-medium text-[#B8C4D8] hover:bg-[#1C2334]"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+              <span>閉じる</span>
+            </button>
+          </nav>
+        )}
+
+        {/* Mobile Bottom Sheet: Match Switcher */}
+        {showMobileMatches && active && (
+          <div
+            className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end bg-[#05070C]/72 backdrop-blur-xs"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowMobileMatches(false);
+            }}
+          >
+            <div className="max-h-[75dvh] rounded-t-2xl bg-[#111622] border-t border-[#F6F0E4]/16 flex flex-col overflow-hidden">
+              <div className="flex flex-col items-center pt-2 pb-2 px-4 border-b border-[#F6F0E4]/10 shrink-0">
+                <span className="w-10 h-1 rounded-full bg-[#F6F0E4]/22 mb-2" aria-hidden="true" />
+                <div className="w-full flex items-center justify-between">
+                  <span className="font-display text-sm font-bold text-[#F6F0E4]">
+                    対局を切り替える（{entries.length}件）
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileMatches(false)}
+                    className="min-w-[44px] min-h-[40px] flex items-center justify-center text-[#A8B4C9]"
+                    aria-label="切替シートを閉じる"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-y-auto log-scroll p-3 space-y-1.5 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                {entries.map((item) => {
+                  const isSelected = item.id === active.id;
+                  const w = getWinnerMeta(item.winner);
+                  const dateLabel = new Date(item.endedAt).toLocaleString('ja-JP', {
+                    month: 'numeric',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+                  const presetText = item.villagePreset
+                    ? VILLAGE_PRESETS[item.villagePreset]?.shortLabel ?? `${item.players.length}人`
+                    : `${item.players.length}人`;
+
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedId(item.id);
+                        setSelectedPlayerId(null);
+                        setShowMobileMatches(false);
+                      }}
+                      className={`w-full text-left rounded-xl px-3.5 py-3 flex items-center justify-between gap-2 min-h-[52px] transition-colors ${
+                        isSelected
+                          ? 'bg-[#F0C975]/16 shadow-[inset_0_0_0_1px_rgba(240,201,117,0.55)]'
+                          : 'bg-[#171D2B] hover:bg-[#1F273B]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className={`font-bold ${w.textClass}`}>{w.label}</span>
+                          <span className="font-mono-tabular text-[#DDD6C9]">{presetText}</span>
+                          <span className="font-mono-tabular text-[#A8B4C9]">{item.totalDays}日</span>
+                        </div>
+                        <div className="text-[11px] text-[#8E9BB2] font-mono-tabular mt-0.5">
+                          {item.logs.length}件 · {dateLabel}
+                        </div>
+                      </div>
+                      {isSelected && (
+                        <span className="text-[11px] font-semibold text-[#F5D68E] shrink-0">表示中</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Explicit Safe Confirmation Dialog for Delete All */}
+        {confirmClear && (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-[#04060A]/80 p-4"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="clear-confirm-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setConfirmClear(false);
+            }}
+          >
+            <div className="w-full max-w-sm rounded-2xl border border-[#F09296]/30 bg-[#181317] p-5 space-y-4 shadow-2xl">
+              <div className="space-y-1.5">
+                <h3 id="clear-confirm-title" className="font-display text-base font-bold text-[#F6F0E4]">
+                  すべての対局記録を消去しますか？
+                </h3>
+                <p className="text-xs leading-relaxed text-[#CBD5E1]">
+                  保存中の全{entries.length}件の記録が削除されます。先に「バックアップJSON書出」で保存しておくことをおすすめします。
+                </p>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(false)}
+                  className="px-4 py-2 rounded-full text-xs text-[#CBD5E1] hover:bg-[#F6F0E4]/10 min-h-[42px]"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmClear(false);
+                    onClearAll();
+                  }}
+                  className="px-5 py-2 rounded-full text-xs font-bold bg-[#D14D52] text-white hover:bg-[#E05D62] min-h-[42px]"
+                >
+                  全{entries.length}件を消去
+                </button>
               </div>
             </div>
           </div>

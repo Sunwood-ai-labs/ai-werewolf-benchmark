@@ -1,0 +1,61 @@
+{
+  "utcDay": "2026-12-31",
+  "entries": {
+    "cloudflare": {
+      "provider": "cloudflare",
+      "configured": true,
+      "state": "daily_limit",
+      "errorCode": "CF_DAILY_LIMIT",
+      "message": "Cloudflare Workers AI の日次無料枠（Neurons）を使い切りました。日本時間 9:00（UTC 0:00）頃にリセットされます。",
+      "okCountToday": 0,
+      "rateLimitCountToday": 1,
+      "errorCountToday": 0,
+      "lastSuccessAt": null,
+      "lastErrorAt": 1798717558287,
+      "resetAt": 1798761600000,
+      "updatedAt": 1798717558287
+    },
+    "openrouter": {
+      "provider": "openrouter",
+      "configured": true,
+      "state": "ok",
+      "errorCode": null,
+      "message": null,
+      "okCountToday": 0,
+      "rateLimitCountToday": 0,
+      "errorCountToday": 0,
+      "lastSuccessAt": null,
+      "lastErrorAt": null,
+      "resetAt": null,
+      "updatedAt": null
+    },
+    "nvidia": {
+      "provider": "nvidia",
+      "configured": true,
+      "state": "ok",
+      "errorCode": null,
+      "message": null,
+      "okCountToday": 0,
+      "rateLimitCountToday": 0,
+      "errorCountToday": 0,
+      "lastSuccessAt": null,
+      "lastErrorAt": null,
+      "resetAt": null,
+      "updatedAt": null
+    },
+    "google": {
+      "provider": "google",
+      "configured": true,
+      "state": "ok",
+      "errorCode": null,
+      "message": null,
+      "okCountToday": 0,
+      "rateLimitCountToday": 0,
+      "errorCountToday": 0,
+      "lastSuccessAt": null,
+      "lastErrorAt": null,
+      "resetAt": null,
+      "updatedAt": null
+    }
+  }
+}

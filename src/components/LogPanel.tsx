@@ -12,15 +12,16 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { MODEL_FAMILY_META, ROLE_META, getModelFamily } from '../game/models';
+import { MODEL_FAMILY_META, ROLE_META, SEAT_PERSONAS, getModelFamily } from '../game/models';
 import { formatMatchLogText } from '../game/rules';
-import type { FactionId, GameLogEntry, LogCategory, PlayerState, ProviderId } from '../game/types';
+import type { FactionId, GameLogEntry, LogCategory, PlayerState, ProviderId, RoleId } from '../game/types';
 
 interface LogPanelProps {
   logs: GameLogEntry[];
   players: Array<{
     id: string;
     name: string;
+    monogram?: string;
     provider: ProviderId;
     modelId?: string;
     modelLabel: string;
@@ -33,12 +34,43 @@ interface LogPanelProps {
   winReason: string | null;
   selectedPlayerId: string | null;
   onClearPlayerFilter: () => void;
+  hoveredPlayerId?: string | null;
+  onHoverPlayer?: (playerId: string | null) => void;
   title?: string;
   fillHeight?: boolean;
   autoScroll?: boolean;
   defaultShowThoughts?: boolean;
   resetKey?: string;
   frameless?: boolean;
+}
+
+const PERSONA_MONOGRAM_BY_NAME = new Map<string, string>(
+  SEAT_PERSONAS.map((p) => [p.name, p.monogram])
+);
+
+function getPlayerMonogram(player?: { name: string; monogram?: string }): string {
+  if (!player) return '・';
+  if (player.monogram) return player.monogram;
+  return PERSONA_MONOGRAM_BY_NAME.get(player.name) ?? player.name.slice(0, 1);
+}
+
+function getRolePillClass(role: RoleId): string {
+  const faction = ROLE_META[role].faction;
+  if (faction === 'werewolf') return 'bg-[#3B191F] text-[#F59EA3]';
+  if (faction === 'fox') return 'bg-[#2C1A3E] text-[#D2AEFF]';
+  return 'bg-[#272216] text-[#F5D68E]';
+}
+
+function isFallbackOrSystemNote(entry: GameLogEntry): boolean {
+  if (entry.meta?.skipped) return true;
+  const txt = entry.text;
+  return (
+    txt.includes('エラーにより') ||
+    txt.includes('応答タイムアウト') ||
+    txt.includes('非表示にしました') ||
+    txt.includes('思考リーク') ||
+    txt.includes('公開情報から発言を整理できませんでした')
+  );
 }
 
 const CATEGORY_TABS: Array<{ id: 'all' | LogCategory; label: string }> = [
@@ -143,6 +175,8 @@ export function LogPanel({
   winReason,
   selectedPlayerId,
   onClearPlayerFilter,
+  hoveredPlayerId = null,
+  onHoverPlayer,
   title = '議論ログ',
   fillHeight = false,
   autoScroll = true,
@@ -168,7 +202,7 @@ export function LogPanel({
     return m;
   }, [players]);
 
-  // Desktop keyboard shortcuts: `/` focuses search, `t` toggles inner thoughts
+  // Desktop keyboard shortcuts: `/` focuses search, `t` toggles inner thoughts, `1`-`4` switch category
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -180,6 +214,14 @@ export function LogPanel({
         window.setTimeout(() => searchInputRef.current?.focus(), 0);
       } else if ((e.key === 't' || e.key === 'T') && includeSecrets) {
         setShowThoughts((v) => !v);
+      } else if (e.key === '1') {
+        setCategoryFilter('all');
+      } else if (e.key === '2') {
+        setCategoryFilter('discussion');
+      } else if (e.key === '3') {
+        setCategoryFilter('vote');
+      } else if (e.key === '4') {
+        setCategoryFilter('night');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -600,7 +642,7 @@ export function LogPanel({
                   <div className="px-3 sm:px-4 py-2.5 space-y-3">
                     {sec.entries.map((entry) => {
                       const isSecret = entry.visibility === 'secret';
-                      const isSkipped = Boolean(entry.meta?.skipped);
+                      const isFallback = isFallbackOrSystemNote(entry);
                       const isVote = entry.category === 'vote';
                       const actor = entry.actorId ? playerMap.get(entry.actorId) : undefined;
                       const roleInfo = actor && includeSecrets ? ROLE_META[actor.role] : null;
@@ -608,14 +650,27 @@ export function LogPanel({
                         ? MODEL_FAMILY_META[getModelFamily(actor.modelId ?? '', actor.modelLabel)]
                         : null;
                       const shortModel = shortenModelName(entry.modelLabel);
+                      const isHovered = Boolean(hoveredPlayerId && actor && actor.id === hoveredPlayerId);
 
-                      if (entry.category === 'system') {
+                      if (entry.category === 'system' || !actor) {
+                        const isExileBanner =
+                          entry.category === 'vote' || entry.phase === 'DAY_EXILE';
                         return (
                           <article
                             key={entry.id}
-                            className="mx-auto text-center px-3 py-2 rounded-xl bg-[#151A28] text-[12px] leading-relaxed text-[#D8D0C0]"
+                            className={`mx-auto text-center px-3 py-2 rounded-xl text-[12px] leading-relaxed ${
+                              isExileBanner
+                                ? 'bg-[#211419] border border-[#E05D62]/25 text-[#F2DDE1]'
+                                : 'bg-[#151A28] text-[#E2DACB]'
+                            }`}
                           >
-                            <span className="font-semibold text-[#F5D68E] mr-2">{entry.title}</span>
+                            <span
+                              className={`font-semibold mr-2 ${
+                                isExileBanner ? 'text-[#F59EA3]' : 'text-[#F5D68E]'
+                              }`}
+                            >
+                              {entry.title}
+                            </span>
                             <span>{entry.text}</span>
                           </article>
                         );
@@ -629,55 +684,102 @@ export function LogPanel({
                             ? entry.title.replace(`・${actor.name}`, '')
                             : null;
 
+                      if (isFallback) {
+                        return (
+                          <article
+                            key={entry.id}
+                            onMouseEnter={actor && onHoverPlayer ? () => onHoverPlayer(actor.id) : undefined}
+                            onMouseLeave={onHoverPlayer ? () => onHoverPlayer(null) : undefined}
+                            className="flex items-start gap-2.5 px-3 py-2 rounded-xl border border-dashed border-[#F6F0E4]/18 bg-[#10141F]/70 text-[#9FB0C7]"
+                          >
+                            <div
+                              className="shrink-0 w-7 h-7 mt-0.5 rounded-full bg-[#191F2E] text-[#8FA0BA] flex items-center justify-center text-[11px] font-display font-bold select-none"
+                              aria-hidden="true"
+                            >
+                              {getPlayerMonogram(actor)}
+                            </div>
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span className="font-display font-semibold text-[#CBD5E1]">
+                                  {actor ? actor.name : entry.title}
+                                </span>
+                                {roleInfo && actor && (
+                                  <span className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold leading-none ${getRolePillClass(actor.role)}`}>
+                                    {roleInfo.label}
+                                  </span>
+                                )}
+                                <span className="text-[10.5px] text-[#E8913A]">システム補完</span>
+                              </div>
+                              <p className="text-[12px] italic leading-relaxed text-[#9FB0C7]">
+                                {entry.text}
+                              </p>
+                            </div>
+                          </article>
+                        );
+                      }
+
                       const avatarTone = isSecret
-                        ? 'bg-[#192844] text-[#9AC0F5] ring-1 ring-[#73A3EC]/40'
+                        ? 'bg-[#192844] text-[#A8CBFA] ring-1 ring-[#73A3EC]/50'
                         : actor && includeSecrets && actor.role === 'werewolf'
-                          ? 'bg-[#36171C] text-[#F0888C] ring-1 ring-[#E05D62]/45'
+                          ? 'bg-[#36171C] text-[#F59EA3] ring-1 ring-[#E05D62]/50'
                           : actor && includeSecrets && actor.role === 'fox'
-                            ? 'bg-[#291738] text-[#C79BFF] ring-1 ring-[#A855F7]/45'
-                            : 'bg-[#262116] text-[#F5D68E] ring-1 ring-[#F0C975]/35';
+                            ? 'bg-[#291738] text-[#D2AEFF] ring-1 ring-[#A855F7]/50'
+                            : 'bg-[#1F2535] ring-1 ring-[#F6F0E4]/22';
 
                       const bubbleTone = isSecret
-                        ? 'bg-[#131C30] text-[#E6EEFA]'
+                        ? 'bg-[#131C30] text-[#E8F0FC]'
                         : isVote
-                          ? 'bg-[#211519] text-[#F7ECEE]'
-                          : isSkipped
-                            ? 'bg-[#141822] text-[#A6B0C3] opacity-80'
-                            : 'bg-[#171C28] text-[#F6F0E4]';
+                          ? 'bg-[#22151A] text-[#F8EDEF]'
+                          : 'bg-[#171D2B] text-[#F6F0E4]';
 
                       return (
-                        <article key={entry.id} className="flex items-start gap-2.5">
-                          {/* Circular speaker medallion */}
+                        <article
+                          key={entry.id}
+                          onMouseEnter={actor && onHoverPlayer ? () => onHoverPlayer(actor.id) : undefined}
+                          onMouseLeave={onHoverPlayer ? () => onHoverPlayer(null) : undefined}
+                          className={`flex items-start gap-2.5 rounded-2xl transition-colors ${
+                            isHovered ? 'bg-[#F0C975]/8 -mx-1.5 px-1.5 py-1' : ''
+                          }`}
+                        >
+                          {/* Unified Kanji 1-char medallion matching CouncilTable */}
                           <div
-                            className={`shrink-0 w-8 h-8 mt-0.5 rounded-full flex items-center justify-center text-xs font-display font-bold select-none ${avatarTone}`}
+                            className={`shrink-0 w-8 h-8 mt-0.5 rounded-full flex items-center justify-center text-sm font-display font-bold select-none ${avatarTone} ${
+                              !isSecret && !(actor && includeSecrets && (actor.role === 'werewolf' || actor.role === 'fox'))
+                                ? (familyMeta?.textClass ?? 'text-[#F5D68E]')
+                                : ''
+                            }`}
                             aria-hidden="true"
                           >
-                            {actor ? actor.name.slice(0, 1) : '・'}
+                            {getPlayerMonogram(actor)}
                           </div>
 
                           <div className="min-w-0 flex-1">
                             {/* Single clean metadata line above bubble */}
                             <div className="flex items-baseline justify-between gap-2 mb-1 px-0.5">
-                              <div className="flex items-baseline gap-1.5 min-w-0 text-xs">
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0 text-xs">
                                 <span className="font-display font-bold text-[#F6F0E4] whitespace-nowrap">
                                   {actor ? actor.name : entry.title}
                                 </span>
-                                {roleInfo && (
-                                  <span className={`text-[10.5px] font-medium whitespace-nowrap ${roleInfo.accentClass}`}>
-                                    {roleInfo.shortLabel}
+                                {roleInfo && actor && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold leading-none whitespace-nowrap ${getRolePillClass(
+                                      actor.role
+                                    )}`}
+                                  >
+                                    {roleInfo.label}
                                   </span>
                                 )}
                                 {actionHint && (
-                                  <span className="text-[11px] font-medium text-[#F09296] truncate">
+                                  <span className="text-[11px] font-medium text-[#F59EA3] truncate">
                                     {actionHint}
                                   </span>
                                 )}
                                 {isSecret && (
-                                  <Lock className="w-3 h-3 text-[#9AC0F5] self-center shrink-0" aria-label="秘匿" />
+                                  <Lock className="w-3 h-3 text-[#9AC0F5] shrink-0" aria-label="秘匿" />
                                 )}
                               </div>
                               {shortModel && (
-                                <span className={`text-[10px] truncate max-w-[130px] shrink-0 ${familyMeta?.textClass ?? 'text-[#8D99B0]'}`}>
+                                <span className={`text-[10.5px] truncate max-w-[136px] shrink-0 ${familyMeta?.textClass ?? 'text-[#A8B4C9]'}`}>
                                   {shortModel}
                                 </span>
                               )}
@@ -688,10 +790,10 @@ export function LogPanel({
                               {entry.text}
                             </div>
 
-                            {/* Subtle inner thought line tucked cleanly below */}
+                            {/* High-contrast inner thought block with left accent border */}
                             {includeSecrets && showThoughts && entry.thought && (
-                              <p className="mt-1 px-1.5 text-[11px] leading-relaxed text-[#8D99B0]">
-                                <span className="text-[#6F7B91] mr-1.5">心の声</span>
+                              <p className="mt-1.5 ml-0.5 pl-2.5 border-l-2 border-[#F0C975]/45 text-[11.5px] leading-relaxed text-[#CBD5E1]">
+                                <span className="text-[#F5D68E]/85 font-medium mr-1.5">心の声</span>
                                 {entry.thought}
                               </p>
                             )}

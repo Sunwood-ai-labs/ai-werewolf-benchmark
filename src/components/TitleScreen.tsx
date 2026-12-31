@@ -54,13 +54,13 @@ interface TitleScreenProps {
 }
 
 const MODE_OPTIONS: Array<{ id: MatchMode; label: string; hint: string }> = [
-  { id: 'all_versus', label: '全窓口ミックス', hint: '設定済みの全窓口からモデルを分散配置' },
-  { id: 'tri_versus', label: 'CF + OR + NV', hint: '3窓口からバランス編成' },
-  { id: 'versus', label: 'CF + OR', hint: 'CloudflareとOpenRouter' },
-  { id: 'cloudflare_only', label: 'Cloudflareのみ', hint: 'CF経由のモデルのみ' },
-  { id: 'openrouter_only', label: 'OpenRouterのみ', hint: 'OR無料枠モデルのみ' },
+  { id: 'all_versus', label: 'おまかせ混合', hint: '設定済みの全プロバイダーから自動で分散選出' },
+  { id: 'tri_versus', label: '3窓口バランス', hint: 'Cloudflare・OpenRouter・NVIDIAから選出' },
+  { id: 'versus', label: '2窓口バランス', hint: 'Cloudflare・OpenRouterから選出' },
+  { id: 'cloudflare_only', label: 'Cloudflareのみ', hint: 'Cloudflare Workers AIのモデルのみ' },
+  { id: 'openrouter_only', label: 'OpenRouterのみ', hint: 'OpenRouter無料枠のモデルのみ' },
   { id: 'nvidia_only', label: 'NVIDIAのみ', hint: 'NVIDIA NIMのモデルのみ' },
-  { id: 'google_only', label: 'Google AIのみ', hint: 'Gemmaシリーズのみ' },
+  { id: 'google_only', label: 'Google AIのみ', hint: 'Google AI Studio (Gemma) のみ' },
 ];
 
 const QUICK_ROOM_IDS: VillagePresetId[] = ['std12', 'fox12', 'std9', 'standard6'];
@@ -279,9 +279,21 @@ export function TitleScreen({
                 })}
               </div>
 
-              <p className="text-[12px] text-[#D8D0C0] leading-relaxed drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
+              <p className="text-[12px] text-[#EDE7DA] leading-relaxed bg-[#090C14]/70 backdrop-blur-md rounded-lg px-3 py-1.5 w-fit max-w-full">
                 {currentPreset.label} — {currentPreset.summary}
               </p>
+
+              {/* Mobile-first compact cast summary trigger */}
+              <button
+                type="button"
+                onClick={() => setShowRoster(true)}
+                className="lg:hidden inline-flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#0B0E17]/78 backdrop-blur-md text-xs text-[#F6F0E4] min-h-[44px]"
+              >
+                <span className="font-mono-tabular">
+                  {seats.length}名 · {uniqueModelCount}モデル（{uniqueFamilyCount}系統）同卓
+                </span>
+                <span className="text-[#F5D68E] font-medium shrink-0">編成を見る →</span>
+              </button>
             </div>
 
             {/* Primary CTA: Luminous Gold Leaf Gradient + Clean Ghost Secondary */}
@@ -314,14 +326,17 @@ export function TitleScreen({
                     className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-full text-[15px] font-bold transition-all hover:scale-[1.01] whitespace-nowrap min-h-[52px] text-[#171209] bg-gradient-to-r from-[#F6D78F] via-[#ECC065] to-[#DF9E3C] shadow-[0_10px_34px_rgba(236,192,101,0.34)]"
                   >
                     <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                    <span>サンプル棋譜を観戦</span>
+                    <span>サンプル棋譜を観戦（無料・すぐ体験）</span>
                   </button>
                   <button
                     type="button"
                     onClick={onStartLive}
-                    className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full text-sm font-medium transition-colors whitespace-nowrap min-h-[48px] bg-[#0E121B]/62 backdrop-blur-md text-[#F6F0E4] hover:bg-[#192030]/82"
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full text-sm font-medium transition-colors whitespace-nowrap min-h-[48px] bg-[#0B0E17]/78 backdrop-blur-md text-[#CBD5E1] hover:bg-[#192030]/90"
                   >
-                    <span>ライブAI対局を開始</span>
+                    <span>ライブAI対局</span>
+                    <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[#E8913A]/20 text-[#F5B76E]">
+                      API設定が必要
+                    </span>
                   </button>
                 </>
               )}
@@ -469,14 +484,14 @@ export function TitleScreen({
             aria-label="現在の村の参加予定モデル"
             className="hidden lg:flex flex-col gap-3 w-full"
           >
-            <div className="flex items-baseline justify-between gap-2 pb-2 border-b border-[#F6F0E4]/22">
-              <h2 className="font-display text-base font-bold text-[#F9F4E8] drop-shadow-[0_2px_8px_rgba(0,0,0,0.7)]">
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#0B0E17]/76 backdrop-blur-md px-3.5 py-2">
+              <h2 className="font-display text-sm font-bold text-[#F9F4E8]">
                 登場メンバー（{seats.length}名）
               </h2>
               <button
                 type="button"
                 onClick={() => onChangeMatchMode(matchMode)}
-                className="inline-flex items-center gap-1 text-xs text-[#F5D68E] hover:text-[#FFE7B0] transition-colors whitespace-nowrap drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]"
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#F5D68E] hover:text-[#FFE7B0] transition-colors whitespace-nowrap"
               >
                 <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>シャッフル</span>
@@ -504,14 +519,14 @@ export function TitleScreen({
               })}
             </div>
 
-            <div className="flex items-center justify-between text-[11px] text-[#E7E0D2] drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)] px-1">
+            <div className="flex items-center justify-between text-[11.5px] text-[#F6F0E4] bg-[#0B0E17]/78 backdrop-blur-md rounded-xl px-3.5 py-2">
               <span className="font-mono-tabular">
                 {uniqueModelCount}種 · {uniqueFamilyCount}系統が同卓
               </span>
               <button
                 type="button"
                 onClick={() => setShowRoster(true)}
-                className="text-[#F5D68E] hover:underline underline-offset-4"
+                className="text-[#F5D68E] font-medium hover:underline underline-offset-4"
               >
                 個別変更
               </button>
@@ -520,10 +535,14 @@ export function TitleScreen({
         </div>
       </div>
 
-      {/* Whisper-quiet Footer */}
-      <footer className="relative z-10 px-5 sm:px-12 lg:px-16 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#C8D0DF]/85">
-        <span className="hidden sm:inline">Enter 開始 · Space 再生/停止 · → 次の手 · G 神視点 · M 消音</span>
-        <span>{currentPreset.label} · {currentPreset.tag}</span>
+      {/* High-contrast Scrim Footer */}
+      <footer className="relative z-10 px-5 sm:px-12 lg:px-16 pb-[max(0.9rem,env(safe-area-inset-bottom))] pt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#EDE7DA]">
+        <span className="hidden sm:inline bg-[#090C14]/76 backdrop-blur-md rounded-full px-3.5 py-1">
+          Enter 開始 · Space 再生/停止 · → 次の手 · G 神視点 · M 消音
+        </span>
+        <span className="bg-[#090C14]/76 backdrop-blur-md rounded-full px-3 py-1">
+          {currentPreset.label} · {currentPreset.tag}
+        </span>
       </footer>
 
       {/* Room Picker Modal */}
@@ -682,8 +701,8 @@ export function TitleScreen({
                           {famMeta.label}
                         </span>
                       </div>
-                      <span className="font-mono-tabular text-[10px] text-[#8D99B0] shrink-0">
-                        {pMeta.shortLabel}経由
+                      <span className="text-[10.5px] font-medium text-[#A8B4C9] shrink-0">
+                        {pMeta.label}経由
                       </span>
                     </div>
                     <label htmlFor={`seat-model-${seat.seatIndex}`} className="sr-only">

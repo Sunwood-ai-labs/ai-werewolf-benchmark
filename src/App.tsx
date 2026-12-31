@@ -5,25 +5,30 @@ import {
   Eye,
   EyeOff,
   FastForward,
+  Home,
   LayoutGrid,
-  MessageSquareText,
   Pause,
   Play,
   RotateCcw,
   SkipForward,
+  Skull,
   Volume2,
   VolumeX,
-  Home,
+  X,
 } from 'lucide-react';
 import {
   CURATED_CLOUDFLARE_MODELS,
   CURATED_GOOGLE_MODELS,
   CURATED_NVIDIA_MODELS,
   CURATED_OPENROUTER_MODELS,
+  MODEL_FAMILY_META,
+  PHASE_LABELS,
   PROVIDER_META,
+  ROLE_META,
   VILLAGE_PRESETS,
   buildDefaultSeats,
   getActiveProvidersFromStatus,
+  getModelFamily,
   summarizeRoleDeck,
 } from './game/models';
 import {
@@ -54,8 +59,10 @@ import {
   clearMatchArchive,
   clearServerMatchArchive,
   fetchServerMatchArchive,
+  importMatchesToServerArchive,
   loadMatchArchive,
   mergeMatchArchives,
+  replaceLocalMatchArchive,
   saveMatchToArchive,
   saveMatchToServerArchive,
 } from './game/archive';
@@ -87,7 +94,8 @@ export default function App() {
   const [autoSkipOnError, setAutoSkipOnError] = useState<boolean>(true);
   const [maxDiscussionRounds, setMaxDiscussionRounds] = useState<number>(DEFAULT_DISCUSSION_ROUNDS);
   const [discussionTimeLimitSec, setDiscussionTimeLimitSec] = useState<number>(DEFAULT_DISCUSSION_TIME_LIMIT_SEC);
-  const [mobileTab, setMobileTab] = useState<'table' | 'logs'>('table');
+  const [showMobileBoardSheet, setShowMobileBoardSheet] = useState<boolean>(false);
+  const [hoveredPlayerId, setHoveredPlayerId] = useState<string | null>(null);
   const [cfModels, setCfModels] = useState<ModelOption[]>(CURATED_CLOUDFLARE_MODELS);
   const [orModels, setOrModels] = useState<ModelOption[]>(CURATED_OPENROUTER_MODELS);
   const [nvModels, setNvModels] = useState<ModelOption[]>(CURATED_NVIDIA_MODELS);
@@ -212,6 +220,25 @@ export default function App() {
       playCue('victory', muted);
     }
   }, [gameState, muted]);
+
+  const handleImportArchiveEntries = useCallback(async (rawEntries: MatchArchiveEntry[]) => {
+    const res = await importMatchesToServerArchive(rawEntries);
+    if (!res.ok) {
+      return { ok: false, message: res.message };
+    }
+    const serverEntries = res.entries ?? [];
+    setArchive((prev) => {
+      const merged = mergeMatchArchives(serverEntries, prev);
+      replaceLocalMatchArchive(merged);
+      return merged;
+    });
+    return {
+      ok: true,
+      imported: res.imported ?? 0,
+      skipped: res.skipped ?? 0,
+      total: serverEntries.length,
+    };
+  }, []);
 
   const handleChangeMatchMode = useCallback(
     (mode: MatchMode) => {
@@ -357,7 +384,8 @@ export default function App() {
     setGameState(fresh);
     setReplayIndex(0);
     setSelectedPlayerId(null);
-    setMobileTab('table');
+    setShowMobileBoardSheet(false);
+    setHoveredPlayerId(null);
     setErrorMessage(null);
     setShowGameOverModal(false);
     setAutoPlay(true);
@@ -1419,6 +1447,7 @@ export default function App() {
               setShowArchive(false);
               setArchiveInitialMatchId(null);
             }}
+            onImportEntries={handleImportArchiveEntries}
           />
         )}
         {showLeaderboard && (
@@ -1437,15 +1466,16 @@ export default function App() {
     );
   }
 
-  const visibleLogCount = gameState.logs.filter(
-    (l) => godMode || gameState.phase === 'GAME_OVER' || l.visibility === 'public'
-  ).length;
+  const showRolesNow = godMode || gameState.phase === 'GAME_OVER';
+  const alivePlayersCount = gameState.players.filter((p) => p.alive).length;
+  const activeVotesCount = Object.keys(gameState.currentDayVotes).length;
+  const phaseLabel = PHASE_LABELS[gameState.phase] ?? '夜・行動';
 
   return (
-    <div className="min-h-[100dvh] w-full bg-[#0B0D14] text-[#F6F0E4] flex flex-col pb-[66px] lg:pb-0">
-      {/* Calm Translucent Single-Row Toolbar (zero wireframe box clutter) */}
-      <header className="sticky top-0 z-30 px-3.5 sm:px-6 py-2 border-b border-[#F6F0E4]/8 bg-[#0E111B]/92 backdrop-blur-md flex items-center justify-between gap-2 sm:gap-4">
-        <div className="flex items-center gap-2.5 min-w-0">
+    <div className="h-[100dvh] w-full overflow-hidden bg-[#0B0D14] text-[#F6F0E4] flex flex-col">
+      {/* Calm Translucent Single-Row Toolbar */}
+      <header className="shrink-0 z-30 px-3 sm:px-5 h-12 border-b border-[#F6F0E4]/8 bg-[#0E111B]/95 backdrop-blur-md flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -1453,20 +1483,20 @@ export default function App() {
               setAutoPlay(false);
               setScreen('title');
             }}
-            className="inline-flex items-center gap-2 text-sm font-display font-bold tracking-[0.06em] text-[#F5D68E] hover:text-[#FFE7B0] transition-colors whitespace-nowrap shrink-0 min-h-[40px] px-1"
+            className="inline-flex items-center gap-1.5 text-sm font-display font-bold tracking-[0.06em] text-[#F5D68E] hover:text-[#FFE7B0] transition-colors whitespace-nowrap shrink-0 min-h-[40px] px-1"
             aria-label="タイトル画面へ戻る"
           >
             <Home className="w-4 h-4" aria-hidden="true" />
             <span>月下人狼</span>
           </button>
           <span className="text-[#F6F0E4]/25 hidden sm:inline" aria-hidden="true">·</span>
-          <span className="hidden sm:inline text-xs text-[#A6B0C3] whitespace-nowrap truncate">
+          <span className="hidden sm:inline text-xs text-[#A8B4C9] whitespace-nowrap truncate">
             {gameState.source === 'replay' ? 'サンプル棋譜' : 'ライブAI'}
           </span>
         </div>
 
-        {/* Full playback controls on desktop + minimal ghost icons on mobile */}
-        <div className="flex items-center gap-1 sm:gap-1.5">
+        {/* Full playback controls on desktop + clean utility icons on mobile */}
+        <div className="flex items-center gap-1">
           <div className="hidden lg:flex items-center gap-1.5 mr-2 pr-3 border-r border-[#F6F0E4]/10">
             <button
               type="button"
@@ -1498,7 +1528,7 @@ export default function App() {
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap min-h-[34px] ${
                 fastSpeed
                   ? 'bg-[#F0C975]/20 text-[#F5D68E]'
-                  : 'text-[#C8D0DF] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/8'
+                  : 'text-[#CBD5E1] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/8'
               }`}
             >
               <FastForward className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1509,15 +1539,15 @@ export default function App() {
               type="button"
               onClick={() => setGodMode((g) => !g)}
               aria-pressed={godMode}
-              title="神視点を切替 (G)"
+              title="役職を表示（神視点）切替 (G)"
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap min-h-[34px] ${
                 godMode
-                  ? 'bg-[#73A3EC]/22 text-[#BFD8FA]'
-                  : 'text-[#C8D0DF] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/8'
+                  ? 'bg-[#73A3EC]/24 text-[#DCEAFF]'
+                  : 'text-[#CBD5E1] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/8'
               }`}
             >
               {godMode ? <Eye className="w-3.5 h-3.5" aria-hidden="true" /> : <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />}
-              <span>{godMode ? '神視点' : '伏せ'}</span>
+              <span>{godMode ? '神視点 ON' : '神視点 OFF'}</span>
             </button>
           </div>
 
@@ -1538,7 +1568,7 @@ export default function App() {
               setShowArchive(true);
             }}
             aria-label="過去の対局記録"
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium text-[#D8D0C0] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/10 transition-colors whitespace-nowrap min-w-[40px] min-h-[40px] sm:min-h-[34px] justify-center"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium text-[#DDD6C9] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/10 transition-colors whitespace-nowrap min-w-[40px] min-h-[40px] sm:min-h-[34px] justify-center"
           >
             <BookOpen className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">記録</span>
@@ -1548,7 +1578,7 @@ export default function App() {
             type="button"
             onClick={handleRestartCurrent}
             aria-label="最初からやり直す"
-            className="hidden sm:flex p-2 rounded-full text-[#C8D0DF] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/10 transition-colors min-w-[36px] min-h-[36px] items-center justify-center"
+            className="hidden sm:flex p-2 rounded-full text-[#CBD5E1] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/10 transition-colors min-w-[36px] min-h-[36px] items-center justify-center"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
@@ -1558,55 +1588,131 @@ export default function App() {
             onClick={() => setMuted((m) => !m)}
             aria-label={muted ? '効果音をオンにする' : '効果音をミュートにする'}
             aria-pressed={muted}
-            className="p-2 rounded-full text-[#C8D0DF] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/10 transition-colors min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center"
+            className="p-2 rounded-full text-[#CBD5E1] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/10 transition-colors min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center"
           >
             {muted ? <VolumeX className="w-4 h-4 sm:w-3.5 sm:h-3.5" /> : <Volume2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />}
           </button>
         </div>
       </header>
 
-      {/* Main Split Arena + Chat-Theater Log Panel */}
-      <main className="flex-1 w-full max-w-[1480px] mx-auto p-2.5 sm:p-5 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_410px] gap-4 items-start">
-        <div className={`${mobileTab === 'table' ? 'flex' : 'hidden'} lg:flex flex-col gap-3 min-w-0`}>
-          <CouncilTable
-            gameState={gameState}
-            godMode={godMode}
-            isCallingAi={isCallingAi}
-            selectedPlayerId={selectedPlayerId}
-            onSelectPlayer={(pid) => {
-              setSelectedPlayerId(pid);
-              if (pid && typeof window !== 'undefined' && window.innerWidth < 1024) {
-                setMobileTab('logs');
-              }
-            }}
-            latestEntry={latestEntry}
-            errorMessage={errorMessage}
-            onRetryStep={() => {
-              setErrorMessage(null);
-              void advanceLiveStep();
-            }}
-          />
+      {/* Mobile Compact Phase + Horizontal Avatar Strip (replaces jarring Tab Split!) */}
+      <div className="lg:hidden shrink-0 border-b border-[#F6F0E4]/10 bg-[#101521] px-3 pt-2 pb-1.5 space-y-1.5">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-display font-bold text-[#F5D68E] font-mono-tabular whitespace-nowrap">
+              {gameState.day}日目
+            </span>
+            <span className="text-[#F6F0E4]/30" aria-hidden="true">/</span>
+            <span className="font-semibold text-[#F6F0E4] truncate">{phaseLabel}</span>
+            {isCallingAi && (
+              <span className="text-[11px] text-[#F5D68E] whitespace-nowrap">· 推理中…</span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowMobileBoardSheet(true)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1B2335] text-[11px] font-mono-tabular text-[#E7E0D2] shrink-0"
+          >
+            <span>生存 {alivePlayersCount}/{gameState.players.length}</span>
+          </button>
+        </div>
 
-          {/* Quiet unboxed composition line (zero wasted card box!) */}
-          <div className="px-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#9AA6BD]">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>{summarizeRoleDeck(gameState.players.map((p) => p.role))}</span>
+        <div className="flex items-center gap-2 overflow-x-auto pb-0.5 -mx-1 px-1">
+          {gameState.players.map((p) => {
+            const isActive = gameState.activeActorId === p.id;
+            const isSelected = selectedPlayerId === p.id;
+            const fam = MODEL_FAMILY_META[getModelFamily(p.modelId, p.modelLabel)];
+            const roleMeta = ROLE_META[p.role];
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setSelectedPlayerId(isSelected ? null : p.id)}
+                aria-pressed={isSelected}
+                aria-label={`${p.name} の発言を絞り込む`}
+                className="shrink-0 flex flex-col items-center gap-0.5 w-11"
+              >
+                <div
+                  className={`relative w-9 h-9 rounded-full flex items-center justify-center font-display text-sm font-bold transition-all ${
+                    !p.alive
+                      ? 'grayscale opacity-50 bg-[#141822] ring-1 ring-[#F6F0E4]/14'
+                      : isActive
+                        ? 'bg-[#292214] ring-2 ring-[#F0C975] shadow-[0_0_12px_rgba(240,201,117,0.45)]'
+                        : isSelected
+                          ? 'bg-[#1D2840] ring-2 ring-[#F0C975]'
+                          : 'bg-[#1A2132] ring-1 ring-[#F6F0E4]/22'
+                  }`}
+                >
+                  <span className={fam.textClass}>{p.monogram}</span>
+                  {!p.alive && (
+                    <span className="absolute inset-0 rounded-full bg-[#090C12]/65 flex items-center justify-center">
+                      <Skull className="w-3.5 h-3.5 text-[#F09296]" aria-hidden="true" />
+                    </span>
+                  )}
+                </div>
+                <span
+                  className={`text-[10px] leading-none truncate max-w-full ${
+                    isSelected
+                      ? 'text-[#F5D68E] font-bold'
+                      : showRolesNow
+                        ? roleMeta.accentClass
+                        : 'text-[#CBD5E1]'
+                  }`}
+                >
+                  {showRolesNow ? roleMeta.shortLabel : p.name.slice(0, 3)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Main Content Area: Full-Height 2-Pane PC (58/42) + Seamless Integrated Timeline Mobile */}
+      <main className="flex-1 min-h-0 w-full max-w-[1600px] mx-auto p-0 lg:p-3.5 flex flex-col lg:grid lg:grid-cols-[minmax(0,1.38fr)_minmax(380px,1fr)] gap-0 lg:gap-3.5 overflow-hidden">
+        {/* Desktop Left Arena (fills 100% height, ZERO dead black margin!) */}
+        <div className="hidden lg:flex flex-col gap-2 min-w-0 min-h-0 h-full">
+          <div className="flex-1 min-h-0">
+            <CouncilTable
+              gameState={gameState}
+              godMode={godMode}
+              isCallingAi={isCallingAi}
+              selectedPlayerId={selectedPlayerId}
+              hoveredPlayerId={hoveredPlayerId}
+              onSelectPlayer={setSelectedPlayerId}
+              latestEntry={latestEntry}
+              errorMessage={errorMessage}
+              fillHeight
+              onRetryStep={() => {
+                setErrorMessage(null);
+                void advanceLiveStep();
+              }}
+            />
+          </div>
+
+          <div className="shrink-0 px-2 flex items-center justify-between gap-2 text-[11.5px] text-[#A8B4C9]">
+            <div className="flex items-center gap-x-3 min-w-0 truncate">
+              <span className="truncate">{summarizeRoleDeck(gameState.players.map((p) => p.role))}</span>
               {gameState.skippedTurns > 0 && (
-                <span className="font-mono-tabular text-[#F09C42]">
+                <span className="font-mono-tabular text-[#F09C42] shrink-0">
                   スキップ {gameState.skippedTurns}回
+                </span>
+              )}
+              {activeVotesCount > 0 && (
+                <span className="font-mono-tabular text-[#F59EA3] shrink-0">
+                  投票中 {activeVotesCount}票
                 </span>
               )}
               {gameState.phase === 'GAME_OVER' && (
                 <button
                   type="button"
                   onClick={() => setShowGameOverModal(true)}
-                  className="text-[#F5D68E] hover:underline font-medium"
+                  className="text-[#F5D68E] hover:underline font-medium shrink-0"
                 >
                   結果画面を開く
                 </button>
               )}
             </div>
-            <div className="hidden sm:flex items-center gap-x-3 font-mono-tabular text-[11px] opacity-75">
+            <div className="flex items-center gap-x-2.5 text-[11px] shrink-0">
               {getActiveProvidersFromStatus({
                 cloudflareConfigured: gameState.players.some((p) => p.provider === 'cloudflare'),
                 openrouterConfigured: gameState.players.some((p) => p.provider === 'openrouter'),
@@ -1614,55 +1720,15 @@ export default function App() {
                 googleConfigured: gameState.players.some((p) => p.provider === 'google'),
               }).map((pid) => (
                 <span key={pid} className={PROVIDER_META[pid].textClass}>
-                  {PROVIDER_META[pid].shortLabel}
+                  {PROVIDER_META[pid].label}
                 </span>
               ))}
             </div>
           </div>
-
-          {/* Current Vote Tally Summary when votes exist */}
-          {Object.keys(gameState.currentDayVotes).length > 0 && (
-            <section
-              aria-label="現在の投票状況"
-              className="rounded-2xl bg-[#1D1216] p-4"
-            >
-              <div className="flex items-baseline justify-between gap-2 mb-3">
-                <h2 className="font-display text-sm font-bold text-[#F6F0E4]">
-                  {gameState.day}日目 投票集計
-                </h2>
-                <span className="font-mono-tabular text-xs text-[#A6B0C3]">
-                  {Object.keys(gameState.currentDayVotes).length}票
-                </span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {gameState.players
-                  .filter((p) => p.alive && p.votesReceived > 0)
-                  .sort((a, b) => b.votesReceived - a.votesReceived)
-                  .map((p) => {
-                    const max = Math.max(1, gameState.players.filter((x) => x.alive).length);
-                    const pct = Math.round((p.votesReceived / max) * 100);
-                    return (
-                      <div key={p.id} className="flex flex-col gap-1">
-                        <div className="flex items-baseline justify-between text-xs">
-                          <span className="text-[#F6F0E4] font-medium">{p.name}</span>
-                          <span className="font-mono-tabular text-[#F09296]">{p.votesReceived}票</span>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-[#F6F0E4]/10 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-[#E05D62] transition-all duration-300"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
-            </section>
-          )}
         </div>
 
-        {/* Dedicated Chat-Theater Log Panel */}
-        <div className={`${mobileTab === 'logs' ? 'block' : 'hidden'} lg:block min-w-0`}>
+        {/* Always-Visible Full-Height Chat-Theater Log Panel (Desktop Right + Mobile Main) */}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           <LogPanel
             logs={gameState.logs}
             players={gameState.players}
@@ -1672,47 +1738,30 @@ export default function App() {
             winReason={gameState.winReason}
             selectedPlayerId={selectedPlayerId}
             onClearPlayerFilter={() => setSelectedPlayerId(null)}
+            hoveredPlayerId={hoveredPlayerId}
+            onHoverPlayer={setHoveredPlayerId}
+            fillHeight
           />
         </div>
       </main>
 
-      {/* Sleek Translucent Mobile Thumb Dock (zero clunky boxed buttons!) */}
+      {/* Mobile Bottom Fixed Thumb Dock (4 large 44px+ buttons in thumb zone!) */}
       <nav
         aria-label="モバイル操作バー"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[#F6F0E4]/10 bg-[#0D111A]/94 backdrop-blur-lg px-2 pt-1 pb-[max(0.45rem,env(safe-area-inset-bottom))]"
+        className="lg:hidden shrink-0 z-30 border-t border-[#F6F0E4]/10 bg-[#0D111A]/96 backdrop-blur-lg px-2 pt-1 pb-[max(0.45rem,env(safe-area-inset-bottom))]"
       >
-        <div className="grid grid-cols-5">
-          <button
-            type="button"
-            onClick={() => setMobileTab('table')}
-            aria-pressed={mobileTab === 'table'}
-            className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] text-[10.5px] font-medium transition-colors ${
-              mobileTab === 'table' ? 'text-[#F5D68E]' : 'text-[#9AA6BD]'
-            }`}
-          >
-            <LayoutGrid className="w-[18px] h-[18px]" aria-hidden="true" />
-            <span>盤面</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMobileTab('logs')}
-            aria-pressed={mobileTab === 'logs'}
-            className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] text-[10.5px] font-medium font-mono-tabular transition-colors ${
-              mobileTab === 'logs' ? 'text-[#F5D68E]' : 'text-[#9AA6BD]'
-            }`}
-          >
-            <MessageSquareText className="w-[18px] h-[18px]" aria-hidden="true" />
-            <span>ログ{visibleLogCount}</span>
-          </button>
-
+        <div className="grid grid-cols-4 gap-1">
           <button
             type="button"
             onClick={() => setAutoPlay((p) => !p)}
             disabled={gameState.phase === 'GAME_OVER'}
-            className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] text-[10.5px] font-semibold text-[#F6F0E4] disabled:opacity-40"
+            className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-[11px] font-semibold text-[#F6F0E4] disabled:opacity-40"
           >
-            {autoPlay ? <Pause className="w-[18px] h-[18px] text-[#F5D68E]" aria-hidden="true" /> : <Play className="w-[18px] h-[18px] text-[#F5D68E]" aria-hidden="true" />}
+            {autoPlay ? (
+              <Pause className="w-[18px] h-[18px] text-[#F5D68E]" aria-hidden="true" />
+            ) : (
+              <Play className="w-[18px] h-[18px] text-[#F5D68E]" aria-hidden="true" />
+            )}
             <span>{autoPlay ? '停止' : '再生'}</span>
           </button>
 
@@ -1720,7 +1769,7 @@ export default function App() {
             type="button"
             onClick={handleNextStep}
             disabled={gameState.phase === 'GAME_OVER' || isCallingAi}
-            className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] text-[10.5px] font-medium text-[#E7E0D2] disabled:opacity-40"
+            className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-[11px] font-medium text-[#E7E0D2] disabled:opacity-40"
           >
             <SkipForward className="w-[18px] h-[18px]" aria-hidden="true" />
             <span>次の手</span>
@@ -1730,15 +1779,76 @@ export default function App() {
             type="button"
             onClick={() => setGodMode((g) => !g)}
             aria-pressed={godMode}
-            className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] text-[10.5px] font-medium transition-colors ${
-              godMode ? 'text-[#9AC0F5]' : 'text-[#9AA6BD]'
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-[11px] font-medium transition-colors ${
+              godMode ? 'bg-[#73A3EC]/16 text-[#DCEAFF]' : 'text-[#A8B4C9]'
             }`}
           >
-            {godMode ? <Eye className="w-[18px] h-[18px]" aria-hidden="true" /> : <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />}
-            <span>{godMode ? '神視点' : '伏せ'}</span>
+            {godMode ? (
+              <Eye className="w-[18px] h-[18px]" aria-hidden="true" />
+            ) : (
+              <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />
+            )}
+            <span>{godMode ? '神視点 ON' : '神視点 OFF'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowMobileBoardSheet(true)}
+            className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-[11px] font-medium text-[#E7E0D2]"
+          >
+            <LayoutGrid className="w-[18px] h-[18px] text-[#F5D68E]" aria-hidden="true" />
+            <span>盤面</span>
           </button>
         </div>
       </nav>
+
+      {/* Mobile Full Board / Roster Bottom Sheet */}
+      {showMobileBoardSheet && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end bg-[#04060A]/76 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowMobileBoardSheet(false);
+          }}
+        >
+          <div className="max-h-[82dvh] rounded-t-2xl bg-[#101521] border-t border-[#F6F0E4]/16 flex flex-col overflow-hidden">
+            <div className="flex flex-col items-center pt-2 pb-2 px-4 border-b border-[#F6F0E4]/10 shrink-0">
+              <span className="w-10 h-1 rounded-full bg-[#F6F0E4]/22 mb-2" aria-hidden="true" />
+              <div className="w-full flex items-center justify-between">
+                <span className="font-display text-sm font-bold text-[#F6F0E4]">
+                  村の盤面・参加者（生存 {alivePlayersCount}/{gameState.players.length}）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowMobileBoardSheet(false)}
+                  aria-label="盤面シートを閉じる"
+                  className="min-w-[44px] min-h-[40px] flex items-center justify-center text-[#A8B4C9]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto log-scroll p-3 pb-[max(1.2rem,env(safe-area-inset-bottom))]">
+              <CouncilTable
+                gameState={gameState}
+                godMode={godMode}
+                isCallingAi={isCallingAi}
+                selectedPlayerId={selectedPlayerId}
+                onSelectPlayer={(pid) => {
+                  setSelectedPlayerId(pid);
+                  setShowMobileBoardSheet(false);
+                }}
+                latestEntry={latestEntry}
+                errorMessage={errorMessage}
+                onRetryStep={() => {
+                  setErrorMessage(null);
+                  setShowMobileBoardSheet(false);
+                  void advanceLiveStep();
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Pause Modal */}
       {screen === 'paused' && (
@@ -1814,6 +1924,7 @@ export default function App() {
             setShowArchive(false);
             setArchiveInitialMatchId(null);
           }}
+          onImportEntries={handleImportArchiveEntries}
         />
       )}
 

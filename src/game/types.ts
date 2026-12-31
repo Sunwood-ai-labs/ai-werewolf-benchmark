@@ -203,6 +203,30 @@ export interface ProviderStatus {
   googleConfigured: boolean;
 }
 
+export type ProviderHealthState =
+  | 'ok'
+  | 'rate_limited'
+  | 'daily_limit'
+  | 'error'
+  | 'unconfigured';
+
+export interface ProviderHealthEntry {
+  provider: ProviderId;
+  configured: boolean;
+  state: ProviderHealthState;
+  errorCode: string | null;
+  message: string | null;
+  okCountToday: number;
+  rateLimitCountToday: number;
+  errorCountToday: number;
+  lastSuccessAt: number | null;
+  lastErrorAt: number | null;
+  resetAt: number | null;
+  updatedAt: number | null;
+}
+
+export type ProviderHealthMap = Record<ProviderId, ProviderHealthEntry>;
+
 export interface AiTurnRequest {
   provider: ProviderId;
   modelId: string;
@@ -236,5 +260,7 @@ export interface AiTurnResponse {
   errorCode?: string;
   message?: string;
   rateLimited?: boolean;
+  dailyLimit?: boolean;
+  resetAt?: number | null;
   latencyMs?: number;
 }

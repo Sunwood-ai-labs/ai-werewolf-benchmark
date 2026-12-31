@@ -116,3 +116,89 @@ export async function clearServerMatchArchive(): Promise<void> {
     // ignore network failure
   }
 }
+
+export interface ArchiveExportPayload {
+  format: 'gekka-jinro-archive';
+  version: 1;
+  exportedAt: string;
+  count: number;
+  matches: MatchArchiveEntry[];
+}
+
+export function buildArchiveExportPayload(entries: MatchArchiveEntry[]): ArchiveExportPayload {
+  return {
+    format: 'gekka-jinro-archive',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    count: entries.length,
+    matches: entries,
+  };
+}
+
+export function downloadArchiveJson(entries: MatchArchiveEntry[]): void {
+  const payload = buildArchiveExportPayload(entries);
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const dateSlug = new Date().toISOString().slice(0, 10);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `gekka-jinro-matches-${dateSlug}.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function parseImportedArchiveJson(rawText: string): MatchArchiveEntry[] {
+  const parsed: unknown = JSON.parse(rawText);
+  if (Array.isArray(parsed)) {
+    return parsed as MatchArchiveEntry[];
+  }
+  if (parsed && typeof parsed === 'object') {
+    const obj = parsed as Record<string, unknown>;
+    if (Array.isArray(obj.matches)) return obj.matches as MatchArchiveEntry[];
+    if (Array.isArray(obj.entries)) return obj.entries as MatchArchiveEntry[];
+  }
+  throw new Error('対応していないJSON形式です。');
+}
+
+export function replaceLocalMatchArchive(entries: MatchArchiveEntry[]): MatchArchiveEntry[] {
+  const trimmed = entries.slice(0, MAX_LOCAL_ENTRIES);
+  try {
+    window.localStorage.setItem(ARCHIVE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage quota errors
+  }
+  return entries;
+}
+
+export async function importMatchesToServerArchive(
+  rawEntries: MatchArchiveEntry[]
+): Promise<{ ok: boolean; entries?: MatchArchiveEntry[]; imported?: number; skipped?: number; message?: string }> {
+  try {
+    const resp = await fetch('/api/matches/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ matches: rawEntries }),
+    });
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      entries?: MatchArchiveEntry[];
+      imported?: number;
+      skipped?: number;
+      message?: string;
+    };
+    if (!resp.ok || !data.ok) {
+      return { ok: false, message: data.message ?? 'サーバーへの取り込みに失敗しました。' };
+    }
+    return {
+      ok: true,
+      entries: Array.isArray(data.entries) ? data.entries : [],
+      imported: data.imported ?? 0,
+      skipped: data.skipped ?? 0,
+    };
+  } catch {
+    return { ok: false, message: '通信エラーによりサーバーへ取り込めませんでした。' };
+  }
+}
+
