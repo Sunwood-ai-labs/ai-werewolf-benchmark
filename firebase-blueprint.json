@@ -1,0 +1,219 @@
+{
+  "entities": {
+    "MatchRecord": {
+      "title": "MatchRecord",
+      "description": "Completed AI werewolf match archive record owned by a signed-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Match identifier matching the document ID."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["live", "replay"],
+          "description": "Whether the match was a live AI match or replay."
+        },
+        "matchMode": {
+          "type": "string",
+          "enum": [
+            "all_versus",
+            "tri_versus",
+            "versus",
+            "cloudflare_only",
+            "openrouter_only",
+            "nvidia_only",
+            "google_only"
+          ],
+          "description": "Provider lineup mode used for the match."
+        },
+        "villagePreset": {
+          "type": "string",
+          "enum": [
+            "standard6",
+            "fox6",
+            "all8",
+            "std9",
+            "full9",
+            "fox10",
+            "std12",
+            "fox12"
+          ],
+          "description": "Village role preset identifier."
+        },
+        "winner": {
+          "type": "string",
+          "enum": ["village", "werewolf", "fox"],
+          "description": "Winning faction."
+        },
+        "winReason": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Japanese summary explaining how the match ended."
+        },
+        "totalDays": {
+          "type": "integer",
+          "description": "Total number of in-game days elapsed."
+        },
+        "skippedTurns": {
+          "type": "integer",
+          "description": "Number of skipped AI turns due to errors or rate limits."
+        },
+        "startedAt": {
+          "type": "number",
+          "description": "Match start epoch milliseconds."
+        },
+        "endedAt": {
+          "type": "number",
+          "description": "Match end epoch milliseconds."
+        },
+        "players": {
+          "type": "array",
+          "description": "Bounded list (1-16) of player roster objects."
+        },
+        "logs": {
+          "type": "array",
+          "description": "Bounded list (0-800) of match log entry objects."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the document was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "source",
+        "matchMode",
+        "winner",
+        "winReason",
+        "totalDays",
+        "startedAt",
+        "endedAt",
+        "players",
+        "logs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SimulationSummary": {
+      "title": "SimulationSummary",
+      "description": "Compact summary metadata for a batch parallel simulation run owned by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "jobId": {
+          "type": "string",
+          "maxLength": 68,
+          "pattern": "^sim-[a-zA-Z0-9_\\-]+$",
+          "description": "Simulation job identifier matching the document ID."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["running", "completed", "cancelled", "failed"],
+          "description": "Final or current simulation status."
+        },
+        "startedAt": {
+          "type": "number",
+          "description": "Simulation start epoch milliseconds."
+        },
+        "endedAt": {
+          "type": "number",
+          "description": "Simulation end epoch milliseconds."
+        },
+        "totalMatches": {
+          "type": "integer",
+          "description": "Configured total matches."
+        },
+        "concurrency": {
+          "type": "integer",
+          "description": "Configured parallel lane count."
+        },
+        "completedCount": {
+          "type": "integer",
+          "description": "Completed match count."
+        },
+        "failedCount": {
+          "type": "integer",
+          "description": "Failed match count."
+        },
+        "cancelledCount": {
+          "type": "integer",
+          "description": "Cancelled match count."
+        },
+        "savedCount": {
+          "type": "integer",
+          "description": "Saved match count."
+        },
+        "villageWins": {
+          "type": "integer",
+          "description": "Village faction wins."
+        },
+        "werewolfWins": {
+          "type": "integer",
+          "description": "Werewolf faction wins."
+        },
+        "foxWins": {
+          "type": "integer",
+          "description": "Fox faction wins."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "jobId",
+        "status",
+        "startedAt",
+        "totalMatches",
+        "concurrency",
+        "completedCount",
+        "failedCount",
+        "cancelledCount",
+        "savedCount",
+        "villageWins",
+        "werewolfWins",
+        "foxWins",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchRecord" },
+      "description": "Owner-scoped completed AI werewolf matches persisted for cross-device and cross-deployment durability."
+    },
+    "/simulations/{jobId}": {
+      "schema": { "$ref": "#/entities/SimulationSummary" },
+      "description": "Owner-scoped batch simulation summary records."
+    }
+  }
+}

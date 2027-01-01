@@ -78,6 +78,7 @@ export class BatchSimulationManager {
   private abortController: AbortController | null = null;
   private nextEventId = 1;
   private activeSaveSummary: ((snapshot: BatchJobSnapshot) => string) | null = null;
+  private lastPersistAt = 0;
 
   public restoreSnapshot(snapshot: BatchJobSnapshot | null): void {
     if (!snapshot || typeof snapshot !== 'object' || !snapshot.jobId) return;
@@ -136,8 +137,16 @@ export class BatchSimulationManager {
       if (saved) {
         this.currentJob.summaryFileName = path.basename(saved);
       }
+      this.lastPersistAt = Date.now();
     } catch {
       // Non-fatal summary write error
+    }
+  }
+
+  private persistSummaryIfDue(): void {
+    if (!this.currentJob || !this.activeSaveSummary) return;
+    if (Date.now() - this.lastPersistAt >= 10_000) {
+      this.persistSummary();
     }
   }
 
@@ -326,6 +335,7 @@ export class BatchSimulationManager {
         this.currentJob.recentEvents.length - MAX_RECENT_EVENTS
       );
     }
+    this.persistSummaryIfDue();
   }
 
   private recomputeCounters(): void {
@@ -368,6 +378,9 @@ export class BatchSimulationManager {
     this.currentJob.totalErrors = totalErrors;
     this.currentJob.savedCount = saved;
     this.currentJob.wins = wins;
+    if (this.currentJob.status === 'running') {
+      this.persistSummaryIfDue();
+    }
   }
 
   private syncMatchFromState(

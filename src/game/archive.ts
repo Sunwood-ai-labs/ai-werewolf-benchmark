@@ -34,7 +34,7 @@ export function buildMatchArchiveEntry(state: GameState): MatchArchiveEntry | nu
 export function mergeMatchArchives(
   serverEntries: MatchArchiveEntry[],
   localEntries: MatchArchiveEntry[],
-  maxEntries: number = 200
+  maxEntries: number = 500
 ): MatchArchiveEntry[] {
   const byId = new Map<string, MatchArchiveEntry>();
   for (const item of localEntries) {

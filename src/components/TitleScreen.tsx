@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
   ChevronDown,
   ChevronUp,
+  Cloud,
   Layers,
   LayoutGrid,
   Loader2,
+  LogOut,
   Play,
+  RefreshCw,
   Shuffle,
   SlidersHorizontal,
   X,
@@ -55,6 +58,19 @@ interface TitleScreenProps {
   onStartLive: () => void;
   onStartReplay: () => void;
   liveBlockedReason: string | null;
+  cloudAuth?: {
+    signedIn: boolean;
+    displayName: string | null;
+    email: string | null;
+    signingIn: boolean;
+    syncing: boolean;
+    cloudCount: number | null;
+    error?: string | null;
+    onSignIn: () => void;
+    onSignOut: () => void;
+    onSyncNow?: () => void;
+    onClearError?: () => void;
+  };
 }
 
 const MODE_OPTIONS: Array<{ id: MatchMode; label: string; hint: string }> = [
@@ -109,10 +125,13 @@ export function TitleScreen({
   onStartLive,
   onStartReplay,
   liveBlockedReason,
+  cloudAuth,
 }: TitleScreenProps) {
   const [showRoster, setShowRoster] = useState(false);
   const [showRoomPicker, setShowRoomPicker] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showCloudMenu, setShowCloudMenu] = useState(false);
+  const cloudMenuRef = useRef<HTMLDivElement | null>(null);
 
   const currentPreset = VILLAGE_PRESETS[villagePreset];
   const currentModeOption = MODE_OPTIONS.find((m) => m.id === matchMode) ?? MODE_OPTIONS[0];
@@ -129,17 +148,27 @@ export function TitleScreen({
   ].filter(Boolean).length;
 
   useEffect(() => {
-    if (!showRoster && !showRoomPicker) return;
+    if (!showRoster && !showRoomPicker && !showCloudMenu) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        if (showRoomPicker) setShowRoomPicker(false);
+        if (showCloudMenu) setShowCloudMenu(false);
+        else if (showRoomPicker) setShowRoomPicker(false);
         else if (showRoster) setShowRoster(false);
       }
     };
+    const onPointerDown = (e: MouseEvent) => {
+      if (showCloudMenu && cloudMenuRef.current && !cloudMenuRef.current.contains(e.target as Node)) {
+        setShowCloudMenu(false);
+      }
+    };
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [showRoster, showRoomPicker]);
+    window.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [showRoster, showRoomPicker, showCloudMenu]);
 
   const canRunLive =
     matchMode === 'all_versus'
@@ -183,16 +212,16 @@ export function TitleScreen({
       />
 
       {/* Frameless Top Utility Bar */}
-      <header className="relative z-10 flex items-center justify-between gap-4 px-5 sm:px-10 lg:px-16 pt-4 sm:pt-7">
-        <span className="font-display text-base sm:text-lg font-bold tracking-[0.12em] text-[#F5D68E] drop-shadow-[0_2px_12px_rgba(0,0,0,0.6)] whitespace-nowrap shrink-0">
+      <header className="relative z-10 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-10 lg:px-16 pt-4 sm:pt-7">
+        <span className="font-display text-sm sm:text-lg font-bold tracking-[0.08em] sm:tracking-[0.12em] text-[#F5D68E] drop-shadow-[0_2px_12px_rgba(0,0,0,0.6)] whitespace-nowrap shrink-0">
           月下人狼
         </span>
 
-        <nav aria-label="サブメニュー" className="flex items-center gap-2 sm:gap-6">
+        <nav aria-label="サブメニュー" className="flex items-center gap-1 sm:gap-6 min-w-0">
           <button
             type="button"
             onClick={onOpenSimulation}
-            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs sm:text-[13px] font-medium transition-colors whitespace-nowrap min-h-[44px] sm:min-h-[34px] drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)] ${
+            className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-full text-[11px] sm:text-[13px] font-medium transition-colors whitespace-nowrap min-h-[40px] sm:min-h-[34px] drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)] ${
               activeSimProgress?.running
                 ? 'bg-[#F0C975]/20 border border-[#F0C975]/45 text-[#F5D68E]'
                 : 'text-[#F6F0E4]/90 hover:text-[#F5D68E]'
@@ -218,7 +247,8 @@ export function TitleScreen({
           <button
             type="button"
             onClick={onOpenLeaderboard}
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-0 py-2 text-xs sm:text-[13px] font-medium text-[#F6F0E4]/90 hover:text-[#F5D68E] transition-colors whitespace-nowrap min-h-[44px] sm:min-h-0 drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]"
+            aria-label="戦歴ダッシュボード"
+            className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-0 py-2 text-[11px] sm:text-[13px] font-medium text-[#F6F0E4]/90 hover:text-[#F5D68E] transition-colors whitespace-nowrap min-h-[40px] sm:min-h-0 drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]"
           >
             <BarChart3 className="w-4 h-4 text-[#F0C975] shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">戦歴ダッシュボード</span>
@@ -229,10 +259,12 @@ export function TitleScreen({
             <button
               type="button"
               onClick={onOpenArchive}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-0 py-2 text-xs sm:text-[13px] font-medium text-[#F6F0E4]/90 hover:text-[#F5D68E] transition-colors whitespace-nowrap min-h-[44px] sm:min-h-0 drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]"
+              aria-label={`記録 (${archiveCount})`}
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-0 py-2 text-[11px] sm:text-[13px] font-medium text-[#F6F0E4]/90 hover:text-[#F5D68E] transition-colors whitespace-nowrap min-h-[40px] sm:min-h-0 drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]"
             >
               <BookOpen className="w-4 h-4 text-[#F0C975]/80 shrink-0" aria-hidden="true" />
-              <span className="font-mono-tabular">記録 ({archiveCount})</span>
+              <span className="hidden sm:inline font-mono-tabular">記録 ({archiveCount})</span>
+              <span className="sm:hidden font-mono-tabular">{archiveCount}</span>
             </button>
           )}
 
@@ -244,8 +276,114 @@ export function TitleScreen({
             <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>モデル編成</span>
           </button>
+
+          {cloudAuth && (
+            cloudAuth.signedIn ? (
+              <div ref={cloudMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowCloudMenu((v) => !v)}
+                  aria-expanded={showCloudMenu}
+                  aria-haspopup="menu"
+                  title={`Firestore同期中 (${cloudAuth.email ?? cloudAuth.displayName ?? ''})`}
+                  aria-label="クラウド同期メニューを開く"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium bg-[#142626]/85 border border-[#4AA8A0]/45 text-[#9BE6DF] hover:bg-[#1C3333] transition-colors whitespace-nowrap min-h-[44px] sm:min-h-[34px]"
+                >
+                  {cloudAuth.syncing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="font-mono-tabular">
+                    {cloudAuth.cloudCount !== null ? `${cloudAuth.cloudCount}戦` : '同期中'}
+                  </span>
+                  <ChevronDown className="w-3 h-3 opacity-80 shrink-0" aria-hidden="true" />
+                </button>
+                {showCloudMenu && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-2 w-60 rounded-2xl border border-[#F6F0E4]/14 bg-[#111520]/98 backdrop-blur-xl shadow-2xl p-2 z-50"
+                  >
+                    <div className="px-3 py-2 border-b border-[#F6F0E4]/10">
+                      <div className="text-[11px] font-medium text-[#9BE6DF]">Firestore同期中</div>
+                      <div className="mt-0.5 text-xs text-[#E7E0D2] truncate">
+                        {cloudAuth.email ?? cloudAuth.displayName ?? 'ログイン中'}
+                      </div>
+                      {cloudAuth.cloudCount !== null && (
+                        <div className="mt-0.5 text-[11px] text-[#A6B0C3] font-mono-tabular">
+                          クラウド保存済み: {cloudAuth.cloudCount}戦
+                        </div>
+                      )}
+                    </div>
+                    {cloudAuth.onSyncNow && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={cloudAuth.syncing}
+                        onClick={() => {
+                          cloudAuth.onSyncNow?.();
+                          setShowCloudMenu(false);
+                        }}
+                        className="mt-1 w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-medium text-[#F6F0E4] hover:bg-[#F6F0E4]/10 disabled:opacity-50 transition-colors min-h-[42px]"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 text-[#F0C975] shrink-0 ${cloudAuth.syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                        <span>今すぐ同期</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowCloudMenu(false);
+                        cloudAuth.onSignOut();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-medium text-[#F09296] hover:bg-[#E05252]/12 transition-colors min-h-[42px]"
+                    >
+                      <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>ログアウト</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={cloudAuth.onSignIn}
+                disabled={cloudAuth.signingIn}
+                aria-label="Googleでログインしてクラウド同期"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium border border-[#F6F0E4]/22 bg-[#0B0F1A]/60 text-[#F6F0E4]/90 hover:border-[#F0C975]/55 hover:text-[#F5D68E] disabled:opacity-60 transition-colors whitespace-nowrap min-h-[44px] sm:min-h-[34px]"
+              >
+                {cloudAuth.signingIn ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5 text-[#F0C975] shrink-0" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">クラウド保存</span>
+                <span className="sm:hidden">同期</span>
+              </button>
+            )
+          )}
         </nav>
       </header>
+
+      {cloudAuth?.error && (
+        <div
+          role="alert"
+          className="relative z-20 mx-5 sm:mx-10 lg:mx-16 mt-2 rounded-xl border border-[#F0888C]/35 bg-[#2A1519]/92 backdrop-blur-md px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs text-[#FAD1D3]"
+        >
+          <span className="leading-relaxed break-words">{cloudAuth.error}</span>
+          {cloudAuth.onClearError && (
+            <button
+              type="button"
+              onClick={cloudAuth.onClearError}
+              aria-label="エラーを閉じる"
+              className="p-1 rounded-full hover:bg-[#F6F0E4]/10 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Main Open-Air Cinema Stage */}
       <div className="relative z-10 flex-1 flex items-end sm:items-center px-5 sm:px-12 lg:px-16 pt-20 sm:pt-8 pb-6 sm:py-10">
@@ -372,29 +510,6 @@ export function TitleScreen({
                   </button>
                 </>
               )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 -mt-2">
-              <button
-                type="button"
-                onClick={onOpenSimulation}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium transition-colors backdrop-blur-md min-h-[40px] sm:min-h-[34px] ${
-                  activeSimProgress?.running
-                    ? 'bg-[#F0C975]/20 border border-[#F0C975]/50 text-[#F5D68E]'
-                    : 'bg-[#0C1019]/68 text-[#E8D5A8] hover:bg-[#192030]/85 hover:text-[#FFE7B0]'
-                }`}
-              >
-                {activeSimProgress?.running ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                ) : (
-                  <Layers className="w-3.5 h-3.5 text-[#F0C975] shrink-0" aria-hidden="true" />
-                )}
-                <span>
-                  {activeSimProgress?.running
-                    ? `一括模擬戦 実行中（${activeSimProgress.done}/${activeSimProgress.total}戦）— 進捗を見る`
-                    : '一括並列シミュレーション（10戦 · 3並列 / JSON自動記録）'}
-                </span>
-              </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 -mt-2">

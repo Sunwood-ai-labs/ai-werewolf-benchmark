@@ -20,11 +20,14 @@ import type {
 import { SEAT_PERSONAS } from './models.ts';
 
 export const BATCH_MIX_PRESETS: VillagePresetId[] = [
-  'standard6',
-  'fox6',
+  'fox10',
+  'fox12',
+  'std12',
+  'full9',
   'all8',
   'std9',
-  'full9',
+  'fox6',
+  'standard6',
 ];
 
 export const DEFAULT_BATCH_CONFIG: BatchSimulationConfig = {
@@ -263,15 +266,34 @@ export function buildBatchSeats(
   });
 }
 
-export function estimateBatchEtaMs(snapshot: Pick<BatchJobSnapshot, 'status' | 'config' | 'startedAt' | 'completedCount' | 'failedCount' | 'cancelledCount'>): number | null {
+export function estimateBatchEtaMs(
+  snapshot: Pick<
+    BatchJobSnapshot,
+    'status' | 'config' | 'startedAt' | 'completedCount' | 'failedCount' | 'cancelledCount'
+  > & { matches?: BatchJobSnapshot['matches'] },
+  nowMs: number = Date.now()
+): number | null {
   if (snapshot.status !== 'running') return null;
   const doneCount = snapshot.completedCount + snapshot.failedCount + snapshot.cancelledCount;
-  const remaining = Math.max(0, snapshot.config.totalMatches - doneCount);
+  const total = Math.max(1, snapshot.config.totalMatches);
+  const remaining = Math.max(0, total - doneCount);
   if (remaining === 0) return 0;
-  if (doneCount === 0) return null;
-  const elapsedMs = Math.max(1000, Date.now() - snapshot.startedAt);
-  const avgPerFinished = elapsedMs / doneCount;
-  return Math.round(avgPerFinished * remaining);
+
+  const elapsedMs = Math.max(1000, nowMs - snapshot.startedAt);
+  const weightedPct = buildBatchProgressPercent(snapshot);
+
+  if (doneCount > 0 && weightedPct > 0 && weightedPct < 100) {
+    const byDone = (elapsedMs / doneCount) * remaining;
+    const byWeighted = (elapsedMs * (100 - weightedPct)) / weightedPct;
+    return Math.round(byDone * 0.65 + byWeighted * 0.35);
+  }
+  if (doneCount > 0) {
+    return Math.round((elapsedMs / doneCount) * remaining);
+  }
+  if (elapsedMs >= 10_000 && weightedPct >= 2 && weightedPct < 100) {
+    return Math.round((elapsedMs * (100 - weightedPct)) / weightedPct);
+  }
+  return null;
 }
 
 export function formatDurationCompact(ms: number | null | undefined): string {
@@ -286,8 +308,34 @@ export function formatDurationCompact(ms: number | null | undefined): string {
   return remMin > 0 ? `${hr}時間${remMin}分` : `${hr}時間`;
 }
 
-export function buildBatchProgressPercent(snapshot: Pick<BatchJobSnapshot, 'config' | 'completedCount' | 'failedCount' | 'cancelledCount'>): number {
+export function formatEtaClockTime(
+  etaMs: number | null | undefined,
+  nowMs: number = Date.now()
+): string | null {
+  if (typeof etaMs !== 'number' || !Number.isFinite(etaMs) || etaMs <= 0) return null;
+  const finish = new Date(nowMs + etaMs);
+  const hh = String(finish.getHours()).padStart(2, '0');
+  const mm = String(finish.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}頃`;
+}
+
+export function buildBatchProgressPercent(
+  snapshot: Pick<BatchJobSnapshot, 'config' | 'completedCount' | 'failedCount' | 'cancelledCount'> & {
+    matches?: BatchJobSnapshot['matches'];
+  }
+): number {
   const total = Math.max(1, snapshot.config.totalMatches);
+  if (Array.isArray(snapshot.matches) && snapshot.matches.length > 0) {
+    let sumPct = 0;
+    for (const m of snapshot.matches) {
+      if (m.status === 'completed' || m.status === 'failed' || m.status === 'cancelled') {
+        sumPct += 100;
+      } else {
+        sumPct += computeMatchProgressPercent(m);
+      }
+    }
+    return Math.max(0, Math.min(100, Math.round(sumPct / total)));
+  }
   const done = snapshot.completedCount + snapshot.failedCount + snapshot.cancelledCount;
   return Math.max(0, Math.min(100, Math.round((done / total) * 100)));
 }

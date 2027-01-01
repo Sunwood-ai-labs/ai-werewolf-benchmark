@@ -5,8 +5,10 @@ import {
   buildBatchSeats,
   computeMatchPhaseStep,
   computeMatchProgressPercent,
+  estimateBatchEtaMs,
   formatBytesCompact,
   formatDurationCompact,
+  formatEtaClockTime,
   resolveAvailableProviders,
   resolveBatchPresetForMatch,
   validateBatchConfig,
@@ -61,9 +63,12 @@ test('resolveBatchPresetForMatch cycles mixed presets and preserves fixed preset
   assert.equal(resolveBatchPresetForMatch('std12', 3), 'std12');
   const first = resolveBatchPresetForMatch('mix', 1);
   const second = resolveBatchPresetForMatch('mix', 2);
-  const sixth = resolveBatchPresetForMatch('mix', 6);
-  assert.notEqual(first, second);
-  assert.equal(first, sixth);
+  const third = resolveBatchPresetForMatch('mix', 3);
+  const ninth = resolveBatchPresetForMatch('mix', 9);
+  assert.equal(first, 'fox10');
+  assert.equal(second, 'fox12');
+  assert.equal(third, 'std12');
+  assert.equal(first, ninth);
 });
 
 test('resolveAvailableProviders skips daily_limit provider when avoidDailyLimited is enabled', () => {
@@ -156,3 +161,43 @@ test('formatBytesCompact, computeMatchPhaseStep, and computeMatchProgressPercent
   });
   assert.ok(discussionPct > 0 && discussionPct < nightPct && nightPct < 100);
 });
+
+test('weighted batch progress and ETA work even before first match finishes', () => {
+  const now = 1_700_000_360_000;
+  const startedAt = now - 300_000; // 5 minutes elapsed
+  const mockMatches = [
+    { status: 'running', phase: 'DAY_VOTE', aliveCount: 10, totalPlayers: 10 },
+    { status: 'running', phase: 'DAY_DISCUSSION', aliveCount: 12, totalPlayers: 12, discussionRound: 2, maxDiscussionRounds: 2, speakerCompleted: 10, speakerTotal: 12 },
+    { status: 'running', phase: 'DAY_DISCUSSION', aliveCount: 12, totalPlayers: 12, discussionRound: 1, maxDiscussionRounds: 2, speakerCompleted: 9, speakerTotal: 12 },
+    { status: 'running', phase: 'DAY_DISCUSSION', aliveCount: 9, totalPlayers: 9, discussionRound: 2, maxDiscussionRounds: 2, speakerCompleted: 4, speakerTotal: 9 },
+  ] as unknown as Parameters<typeof buildBatchProgressPercent>[0]['matches'];
+
+  const snap = {
+    status: 'running' as const,
+    startedAt,
+    config: {
+      totalMatches: 4,
+      concurrency: 4,
+      villagePreset: 'mix' as const,
+      matchMode: 'all_versus' as const,
+      maxDiscussionRounds: 2,
+      discussionTimeLimitSec: 120,
+      avoidDailyLimited: true,
+      autoSkipOnError: true,
+    },
+    completedCount: 0,
+    failedCount: 0,
+    cancelledCount: 0,
+    matches: mockMatches,
+  };
+
+  const pct = buildBatchProgressPercent(snap);
+  assert.ok(pct >= 6 && pct <= 12, `expected weighted pct around 8%, got ${pct}`);
+
+  const etaMs = estimateBatchEtaMs(snap, now);
+  assert.ok(etaMs !== null && etaMs > 60_000);
+
+  const clock = formatEtaClockTime(etaMs, now);
+  assert.ok(clock && /^\d{2}:\d{2}頃$/.test(clock));
+});
+

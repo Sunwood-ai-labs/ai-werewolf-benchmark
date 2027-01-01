@@ -24,8 +24,10 @@ import {
   buildBatchProgressPercent,
   computeMatchPhaseStep,
   computeMatchProgressPercent,
+  estimateBatchEtaMs,
   formatBytesCompact,
   formatDurationCompact,
+  formatEtaClockTime,
   resolveAvailableProviders,
 } from '../game/batchHelpers';
 import type {
@@ -303,6 +305,10 @@ export function BatchSimulationModal({
   };
 
   const progressPct = job ? buildBatchProgressPercent(job) : 0;
+  const effectiveEtaMs = job
+    ? job.etaMs ?? estimateBatchEtaMs(job, nowMs)
+    : null;
+  const etaClockLabel = formatEtaClockTime(effectiveEtaMs, nowMs);
   const doneCount = job ? job.completedCount + job.failedCount + job.cancelledCount : 0;
   const elapsedMs = job ? Math.max(0, (job.endedAt ?? nowMs) - job.startedAt) : 0;
   const recentEventsFiltered = useMemo(() => {
@@ -628,7 +634,7 @@ export function BatchSimulationModal({
                     }
                     className="h-10 rounded-lg bg-[#0B0F17] border border-[#F2ECE0]/14 px-3 text-xs text-[#F6F0E4] focus:outline-none focus:ring-1 focus:ring-[#F0C975]"
                   >
-                    <option value="mix">おまかせ混合（6〜9人村）</option>
+                    <option value="mix">おまかせ混合（全8構成・6〜12人村）</option>
                     {VILLAGE_PRESET_LIST.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.label}（{p.playerCount}人）
@@ -844,104 +850,8 @@ export function BatchSimulationModal({
                 </div>
               )}
             </div>
-          ) : view === 'history' ? (
-            <div className="max-w-3xl mx-auto flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#F6F0E4]">保存済みシミュレーションJSON履歴</h3>
-                  <p className="text-[11px] text-[#9AA6BD]">
-                    サーバー上の <span className="font-mono-tabular">data/simulations/</span> に自動保存された各回の集計と対戦JSONをまとめてダウンロードできます。
-                  </p>
-                </div>
-                <a
-                  href="/api/matches/export"
-                  download
-                  className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg text-[11px] font-medium bg-[#1C2436] text-[#78E2AE] hover:bg-[#253046] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>全対局JSON</span>
-                </a>
-              </div>
-
-              {!historyLoaded ? (
-                <div className="rounded-xl border border-[#F2ECE0]/10 bg-[#121824] px-4 py-8 text-center text-xs text-[#9AA6BD]">
-                  履歴を読み込み中…
-                </div>
-              ) : historyItems.length === 0 ? (
-                <div className="rounded-xl border border-[#F2ECE0]/10 bg-[#121824] px-4 py-8 text-center flex flex-col items-center gap-2">
-                  <FileJson className="w-6 h-6 text-[#64748B]" aria-hidden="true" />
-                  <p className="text-xs text-[#CBD5E1]">まだ保存された一括シミュレーション記録がありません。</p>
-                  <button
-                    type="button"
-                    onClick={() => setView('config')}
-                    className="mt-1 px-4 h-9 rounded-lg text-xs font-semibold bg-[#F0C975] text-[#141008]"
-                  >
-                    10戦 · 3並列を設定する
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2.5">
-                  {historyItems.map((item) => {
-                    const durMs = item.endedAt ? Math.max(0, item.endedAt - item.startedAt) : null;
-                    return (
-                      <article
-                        key={item.jobId}
-                        className="rounded-xl border border-[#F2ECE0]/12 bg-[#121824] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0 flex flex-col gap-1">
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="font-mono-tabular font-bold text-[#F6F0E4]">
-                              {formatDateTimeJp(item.startedAt)}
-                            </span>
-                            <span className="font-mono-tabular text-[#CBD5E1]">
-                              {item.completedCount}/{item.totalMatches}戦 · {item.concurrency}並列
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                                item.status === 'completed'
-                                  ? 'bg-[#4CC38A]/16 text-[#78E2AE]'
-                                  : item.status === 'running'
-                                    ? 'bg-[#F0C975]/18 text-[#F5D68E]'
-                                    : item.status === 'failed'
-                                      ? 'bg-[#E06C75]/16 text-[#F49AA1]'
-                                      : 'bg-[#A8B4C9]/14 text-[#CBD5E1]'
-                              }`}
-                            >
-                              {item.status === 'completed'
-                                ? '完了'
-                                : item.status === 'running'
-                                  ? '実行中'
-                                  : item.status === 'failed'
-                                    ? '失敗'
-                                    : '中断'}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono-tabular text-[#9AA6BD]">
-                            <span>
-                              村{item.wins.village} · 狼{item.wins.werewolf} · 狐{item.wins.fox}
-                            </span>
-                            <span>JSON保存 {item.savedCount}件</span>
-                            {durMs !== null && <span>所要 {formatDurationCompact(durMs)}</span>}
-                            <span className="truncate text-[#78E2AE]">{item.summaryFileName}</span>
-                          </div>
-                        </div>
-                        <a
-                          href={`/api/simulations/${encodeURIComponent(item.jobId)}/export`}
-                          download
-                          className="inline-flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-lg text-xs font-medium bg-[#4CC38A]/14 text-[#78E2AE] hover:bg-[#4CC38A]/24 transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>バンドルJSON</span>
-                        </a>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
           ) : job ? (
             <div className="flex flex-col gap-4">
-              {providerHealthStrip}
               {providerHealthStrip}
               {/* Overall Progress Card */}
               <section className="rounded-xl border border-[#F2ECE0]/12 bg-[#121824] p-4 flex flex-col gap-3">
@@ -984,7 +894,9 @@ export function BatchSimulationModal({
                     </span>
                     {job.status === 'running' && (
                       <span className="text-[#F5D68E]">
-                        残り約 {formatDurationCompact(job.etaMs)}
+                        {effectiveEtaMs !== null
+                          ? `残り約 ${formatDurationCompact(effectiveEtaMs)}${etaClockLabel ? `（${etaClockLabel}完了）` : ''}`
+                          : '見積もり計測中…'}
                       </span>
                     )}
                   </div>
@@ -1053,8 +965,8 @@ export function BatchSimulationModal({
 
                   <div className="rounded-lg bg-[#0B0F17] border border-[#F2ECE0]/8 px-3 py-2 flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-[11px] text-[#9AA6BD]">JSON保存済み</p>
-                      <p className="mt-0.5 font-mono-tabular text-xs sm:text-sm font-bold text-[#78E2AE] inline-flex items-center gap-1">
+                      <p className="text-[11px] text-[#9AA6BD] whitespace-nowrap">JSON保存</p>
+                      <p className="mt-0.5 font-mono-tabular text-xs sm:text-sm font-bold text-[#78E2AE] inline-flex items-center gap-1 whitespace-nowrap">
                         <FileJson className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         {job.savedCount} / {job.config.totalMatches}件
                       </p>

@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
+  Cloud,
   Download,
   History,
+  Loader2,
+  LogOut,
   MoreHorizontal,
+  RefreshCw,
   Trash2,
   Upload,
   Users,
@@ -21,12 +25,25 @@ interface ArchiveImportResult {
   message?: string;
 }
 
+interface ArchiveCloudSyncProps {
+  signedIn: boolean;
+  email: string | null;
+  signingIn: boolean;
+  syncing: boolean;
+  cloudCount: number | null;
+  error: string | null;
+  onSignIn: () => void;
+  onSignOut: () => void;
+  onSyncNow: () => Promise<{ ok: boolean; uploaded?: number; totalCloud?: number; message?: string }>;
+}
+
 interface ArchiveModalProps {
   entries: MatchArchiveEntry[];
   initialMatchId?: string | null;
   onClose: () => void;
   onClearAll: () => void;
   onImportEntries: (entries: MatchArchiveEntry[]) => Promise<ArchiveImportResult>;
+  cloudSync?: ArchiveCloudSyncProps;
 }
 
 function getDeathLabel(
@@ -64,6 +81,7 @@ export function ArchiveModal({
   onClose,
   onClearAll,
   onImportEntries,
+  cloudSync,
 }: ArchiveModalProps) {
   const [selectedId, setSelectedId] = useState<string>(initialMatchId || entries[0]?.id || '');
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
@@ -191,7 +209,11 @@ export function ArchiveModal({
               </span>
             )}
             <span className="hidden lg:inline font-mono-tabular text-xs text-[#A8B4C9] whitespace-nowrap">
-              {entries.length}件 · J/Kで切替 · Escで閉じる
+              {entries.length}件
+              {cloudSync?.signedIn && cloudSync.cloudCount !== null
+                ? `（クラウド${cloudSync.cloudCount}件）`
+                : ''}{' '}
+              · J/Kで切替 · Escで閉じる
             </span>
           </div>
 
@@ -234,6 +256,70 @@ export function ArchiveModal({
 
               {showMenu && (
                 <div className="absolute right-0 top-11 z-40 w-56 rounded-xl border border-[#F6F0E4]/14 bg-[#141A28] shadow-2xl p-1.5 space-y-1">
+                  {cloudSync && (
+                    <div className="pb-1 mb-1 border-b border-[#F6F0E4]/10 space-y-1">
+                      {cloudSync.signedIn ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowMenu(false);
+                              void cloudSync.onSyncNow().then((res) => {
+                                if (res.ok) {
+                                  setTransferMsg({
+                                    kind: 'ok',
+                                    text: `クラウド同期完了（新規${res.uploaded ?? 0}件 / 合計${res.totalCloud ?? 0}件）`,
+                                  });
+                                } else {
+                                  setTransferMsg({
+                                    kind: 'err',
+                                    text: res.message ?? 'クラウド同期に失敗しました。',
+                                  });
+                                }
+                              });
+                            }}
+                            disabled={cloudSync.syncing}
+                            className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs text-[#9BE6DF] hover:bg-[#193030] disabled:opacity-40 text-left min-h-[42px]"
+                          >
+                            {cloudSync.syncing ? (
+                              <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                            ) : (
+                              <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>{cloudSync.syncing ? 'クラウド同期中…' : 'クラウドへ今すぐ同期'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowMenu(false);
+                              cloudSync.onSignOut();
+                            }}
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs text-[#A8B4C9] hover:bg-[#212A3E] hover:text-[#F6F0E4] text-left min-h-[38px]"
+                          >
+                            <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span className="truncate">ログアウト</span>
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMenu(false);
+                            cloudSync.onSignIn();
+                          }}
+                          disabled={cloudSync.signingIn}
+                          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs text-[#F5D68E] hover:bg-[#292316] disabled:opacity-40 text-left min-h-[42px]"
+                        >
+                          {cloudSync.signingIn ? (
+                            <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Cloud className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          )}
+                          <span>Googleでクラウド同期</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={handleExportJson}

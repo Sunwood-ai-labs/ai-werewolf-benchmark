@@ -1,0 +1,182 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: deny all access unless explicitly permitted below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Global Primitives ===
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 80 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidUid(uid) {
+      return uid is string && uid.size() >= 1 && uid.size() <= 128 && uid.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidSimJobId(id) {
+      return id is string && id.size() >= 5 && id.size() <= 68 && id.matches('^sim-[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidSource(val) {
+      return val is string && (val == 'live' || val == 'replay');
+    }
+    function isValidMatchMode(val) {
+      return val is string && (
+        val == 'all_versus' ||
+        val == 'tri_versus' ||
+        val == 'versus' ||
+        val == 'cloudflare_only' ||
+        val == 'openrouter_only' ||
+        val == 'nvidia_only' ||
+        val == 'google_only'
+      );
+    }
+    function isValidVillagePreset(val) {
+      return val is string && (
+        val == 'standard6' ||
+        val == 'fox6' ||
+        val == 'all8' ||
+        val == 'std9' ||
+        val == 'full9' ||
+        val == 'fox10' ||
+        val == 'std12' ||
+        val == 'fox12'
+      );
+    }
+    function isValidWinner(val) {
+      return val is string && (val == 'village' || val == 'werewolf' || val == 'fox');
+    }
+    function isValidSimStatus(val) {
+      return val is string && (
+        val == 'running' ||
+        val == 'completed' ||
+        val == 'cancelled' ||
+        val == 'failed'
+      );
+    }
+
+    // === Validation Blueprint: MatchRecord ===
+    function isValidMatch(data) {
+      return data is map
+        && data.keys().hasAll([
+          'ownerId', 'id', 'source', 'matchMode', 'winner', 'winReason',
+          'totalDays', 'startedAt', 'endedAt', 'players', 'logs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'source', 'matchMode', 'villagePreset', 'winner', 'winReason',
+          'totalDays', 'skippedTurns', 'startedAt', 'endedAt', 'players', 'logs',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidUid(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.id)
+        && isValidSource(data.source)
+        && isValidMatchMode(data.matchMode)
+        && (!('villagePreset' in data) || isValidVillagePreset(data.villagePreset))
+        && isValidWinner(data.winner)
+        && data.winReason is string && data.winReason.size() <= 500
+        && data.totalDays is int && data.totalDays >= 1 && data.totalDays <= 50
+        && (!('skippedTurns' in data) || (data.skippedTurns is int && data.skippedTurns >= 0 && data.skippedTurns <= 2000))
+        && data.startedAt is number && data.startedAt > 0 && data.startedAt <= 9999999999999
+        && data.endedAt is number && data.endedAt >= data.startedAt && data.endedAt <= 9999999999999
+        && data.players is list && data.players.size() >= 1 && data.players.size() <= 16
+        && data.players[0] is map
+        && data.logs is list && data.logs.size() <= 800
+        && (data.logs.size() == 0 || data.logs[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // === Validation Blueprint: SimulationSummary ===
+    function isValidSimulation(data) {
+      return data is map
+        && data.keys().hasAll([
+          'ownerId', 'jobId', 'status', 'startedAt', 'totalMatches', 'concurrency',
+          'completedCount', 'failedCount', 'cancelledCount', 'savedCount',
+          'villageWins', 'werewolfWins', 'foxWins', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'jobId', 'status', 'startedAt', 'endedAt', 'totalMatches', 'concurrency',
+          'completedCount', 'failedCount', 'cancelledCount', 'savedCount',
+          'villageWins', 'werewolfWins', 'foxWins', 'createdAt', 'updatedAt'
+        ])
+        && isValidUid(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidSimJobId(data.jobId)
+        && isValidSimStatus(data.status)
+        && data.startedAt is number && data.startedAt > 0 && data.startedAt <= 9999999999999
+        && (!('endedAt' in data) || (data.endedAt is number && data.endedAt >= data.startedAt && data.endedAt <= 9999999999999))
+        && data.totalMatches is int && data.totalMatches >= 1 && data.totalMatches <= 200
+        && data.concurrency is int && data.concurrency >= 1 && data.concurrency <= 10
+        && data.completedCount is int && data.completedCount >= 0 && data.completedCount <= 200
+        && data.failedCount is int && data.failedCount >= 0 && data.failedCount <= 200
+        && data.cancelledCount is int && data.cancelledCount >= 0 && data.cancelledCount <= 200
+        && data.savedCount is int && data.savedCount >= 0 && data.savedCount <= 200
+        && data.villageWins is int && data.villageWins >= 0 && data.villageWins <= 200
+        && data.werewolfWins is int && data.werewolfWins >= 0 && data.werewolfWins <= 200
+        && data.foxWins is int && data.foxWins >= 0 && data.foxWins <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // === /matches/{matchId} (Owner-Scoped Match Archive) ===
+    match /matches/{matchId} {
+      allow get: if isVerified() && isValidId(matchId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(matchId)
+        && isValidMatch(incoming())
+        && incoming().id == matchId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(matchId)
+        && isValidMatch(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Sync updated match payload (same winner/id/owner)
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'winReason', 'totalDays', 'skippedTurns', 'endedAt', 'players', 'logs', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidId(matchId) && existing().ownerId == request.auth.uid;
+    }
+
+    // === /simulations/{jobId} (Owner-Scoped Batch Summaries) ===
+    match /simulations/{jobId} {
+      allow get: if isVerified() && isValidSimJobId(jobId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidSimJobId(jobId)
+        && isValidSimulation(incoming())
+        && incoming().jobId == jobId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidSimJobId(jobId)
+        && isValidSimulation(incoming())
+        && existing().ownerId == request.auth.uid
+        && existing().status == 'running'
+        && incoming().ownerId == existing().ownerId
+        && incoming().jobId == existing().jobId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update running simulation progress or finish
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'endedAt', 'completedCount', 'failedCount', 'cancelledCount',
+            'savedCount', 'villageWins', 'werewolfWins', 'foxWins', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidSimJobId(jobId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

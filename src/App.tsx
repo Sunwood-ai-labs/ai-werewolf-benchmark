@@ -91,6 +91,16 @@ import { ArchiveModal } from './components/ArchiveModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { BatchSimulationModal } from './components/BatchSimulationModal';
 import { playCue } from './utils/sound';
+import { useFirebaseAuth } from './firebase/FirebaseProvider';
+import { firebaseProjectId, firestoreDatabaseId } from './firebase/config';
+import { isQuotaExceededError } from './firebase/errors';
+import {
+  deleteCloudMatches,
+  fetchCloudMatches,
+  saveSimulationSummaryToCloud,
+  syncMatchesToCloud,
+  upsertCloudMatch,
+} from './firebase/matchSync';
 
 export default function App() {
   const [screen, setScreen] = useState<ScreenState>('title');
@@ -141,10 +151,22 @@ export default function App() {
   const [providerHealth, setProviderHealth] = useState<ProviderHealthMap | null>(null);
   const [archive, setArchive] = useState<MatchArchiveEntry[]>(() => loadMatchArchive());
 
+  const { authReady, user, signingIn, authError, signInWithGoogle, signOutUser, clearAuthError } = useFirebaseAuth();
+  const [cloudSyncing, setCloudSyncing] = useState<boolean>(false);
+  const [cloudCount, setCloudCount] = useState<number | null>(null);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+
   const savedMatchRef = useRef<string | null>(null);
   const aiAbortRef = useRef<boolean>(false);
   const liveStepInFlightRef = useRef<boolean>(false);
   const lastSavedSimCountRef = useRef<number>(0);
+  const knownCloudIdsRef = useRef<Set<string>>(new Set());
+  const archiveRef = useRef<MatchArchiveEntry[]>(archive);
+  const lastSyncedSimKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    archiveRef.current = archive;
+  }, [archive]);
 
   // Sync document.body.dataset.state for accessibility & automation
   useEffect(() => {
@@ -206,15 +228,82 @@ export default function App() {
     };
   }, []);
 
+  const formatCloudError = useCallback((error: unknown): string => {
+    if (isQuotaExceededError(error)) {
+      return `Firestore無料枠の上限に達しました。翌日リセットされます（確認: https://console.firebase.google.com/project/${firebaseProjectId}/firestore/databases/${firestoreDatabaseId}/data?openUpgradeDialog=true）`;
+    }
+    return 'クラウド同期に失敗しました。通信状況やログイン状態をご確認ください。';
+  }, []);
+
+  const syncWithCloudNow = useCallback(
+    async (
+      targetUserUid: string,
+      candidateEntries?: MatchArchiveEntry[]
+    ): Promise<{ ok: boolean; uploaded?: number; totalCloud?: number; message?: string }> => {
+      setCloudSyncing(true);
+      setCloudError(null);
+      try {
+        const cloudEntries = await fetchCloudMatches(targetUserUid);
+        const cloudIds = new Set(cloudEntries.map((e) => e.id));
+        knownCloudIdsRef.current = cloudIds;
+
+        const serverEntries = await fetchServerMatchArchive();
+        const combinedLocal = mergeMatchArchives(
+          candidateEntries ?? archiveRef.current,
+          serverEntries,
+          500
+        );
+        const { uploaded, totalCloud } = await syncMatchesToCloud(
+          combinedLocal,
+          targetUserUid,
+          cloudIds
+        );
+        setCloudCount(totalCloud);
+
+        setArchive((prev) => {
+          const merged = mergeMatchArchives(cloudEntries, mergeMatchArchives(serverEntries, prev, 500), 500);
+          replaceLocalMatchArchive(merged);
+          return merged;
+        });
+
+        return { ok: true, uploaded, totalCloud };
+      } catch (error) {
+        const msg = formatCloudError(error);
+        setCloudError(msg);
+        return { ok: false, message: msg };
+      } finally {
+        setCloudSyncing(false);
+      }
+    },
+    [formatCloudError]
+  );
+
+  // Pull cloud matches and upload any unsynced local/server matches when signed in
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user) {
+      knownCloudIdsRef.current = new Set();
+      setCloudCount(null);
+      setCloudError(null);
+      return;
+    }
+    void syncWithCloudNow(user.uid);
+  }, [authReady, user, syncWithCloudNow]);
+
   const refreshArchiveFromServer = useCallback(async () => {
     const serverEntries = await fetchServerMatchArchive();
     if (serverEntries.length === 0) return;
     setArchive((prev) => {
-      const merged = mergeMatchArchives(serverEntries, prev, 200);
+      const merged = mergeMatchArchives(serverEntries, prev, 500);
       replaceLocalMatchArchive(merged);
       return merged;
     });
-  }, []);
+    if (user) {
+      void syncMatchesToCloud(serverEntries, user.uid, knownCloudIdsRef.current)
+        .then(({ totalCloud }) => setCloudCount(totalCloud))
+        .catch((error) => setCloudError(formatCloudError(error)));
+    }
+  }, [user, formatCloudError]);
 
   const pollSimulationStatus = useCallback(async () => {
     try {
@@ -238,11 +327,20 @@ export default function App() {
             void refreshArchiveFromServer();
           }
         }
+        if (user && nextJob && nextJob.status !== 'running') {
+          const simKey = `${nextJob.jobId}:${nextJob.status}:${savedCount}`;
+          if (lastSyncedSimKeyRef.current !== simKey) {
+            lastSyncedSimKeyRef.current = simKey;
+            void saveSimulationSummaryToCloud(nextJob, user.uid).catch((error) =>
+              setCloudError(formatCloudError(error))
+            );
+          }
+        }
       }
     } catch {
       // Ignore transient network errors
     }
-  }, [refreshArchiveFromServer]);
+  }, [refreshArchiveFromServer, user, formatCloudError]);
 
   // Initial check to reattach to any running background simulation
   useEffect(() => {
@@ -264,14 +362,14 @@ export default function App() {
     let cancelled = false;
     fetchServerMatchArchive().then((serverEntries) => {
       if (cancelled || serverEntries.length === 0) return;
-      setArchive((prev) => mergeMatchArchives(serverEntries, prev));
+      setArchive((prev) => mergeMatchArchives(serverEntries, prev, 500));
     });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // Archive completed games once (both localStorage and shared server DB)
+  // Archive completed games once (localStorage, shared server DB, and Firestore if signed in)
   useEffect(() => {
     if (gameState.phase === 'GAME_OVER' && gameState.winner && savedMatchRef.current !== gameState.matchId) {
       savedMatchRef.current = gameState.matchId;
@@ -280,12 +378,22 @@ export default function App() {
       setArchive(updated);
       if (entry) {
         void saveMatchToServerArchive(entry);
+        if (user && !knownCloudIdsRef.current.has(entry.id)) {
+          void upsertCloudMatch(entry, user.uid)
+            .then((created) => {
+              knownCloudIdsRef.current.add(entry.id);
+              if (created) {
+                setCloudCount((prev) => (prev ?? 0) + 1);
+              }
+            })
+            .catch((error) => setCloudError(formatCloudError(error)));
+        }
       }
       setShowGameOverModal(true);
       setScreen('gameover');
       playCue('victory', muted);
     }
-  }, [gameState, muted]);
+  }, [gameState, muted, user, formatCloudError]);
 
   const handleImportArchiveEntries = useCallback(async (rawEntries: MatchArchiveEntry[]) => {
     const res = await importMatchesToServerArchive(rawEntries);
@@ -294,17 +402,57 @@ export default function App() {
     }
     const serverEntries = res.entries ?? [];
     setArchive((prev) => {
-      const merged = mergeMatchArchives(serverEntries, prev);
+      const merged = mergeMatchArchives(serverEntries, prev, 500);
       replaceLocalMatchArchive(merged);
       return merged;
     });
+    if (user && serverEntries.length > 0) {
+      void syncMatchesToCloud(serverEntries, user.uid, knownCloudIdsRef.current)
+        .then(({ totalCloud }) => setCloudCount(totalCloud))
+        .catch((error) => setCloudError(formatCloudError(error)));
+    }
     return {
       ok: true,
       imported: res.imported ?? 0,
       skipped: res.skipped ?? 0,
       total: serverEntries.length,
     };
-  }, []);
+  }, [user, formatCloudError]);
+
+  const handleClearAllArchive = useCallback(() => {
+    const existingIds = archiveRef.current.map((e) => e.id);
+    setArchive(clearMatchArchive());
+    void clearServerMatchArchive();
+    if (user && existingIds.length > 0) {
+      void deleteCloudMatches(existingIds, user.uid)
+        .then(() => {
+          knownCloudIdsRef.current = new Set();
+          setCloudCount(0);
+        })
+        .catch((error) => setCloudError(formatCloudError(error)));
+    }
+    setShowArchive(false);
+    setArchiveInitialMatchId(null);
+  }, [user, formatCloudError]);
+
+  const cloudSyncProps = {
+    signedIn: Boolean(user),
+    email: user?.email ?? null,
+    signingIn,
+    syncing: cloudSyncing,
+    cloudCount,
+    error: cloudError ?? authError,
+    onSignIn: () => {
+      void signInWithGoogle();
+    },
+    onSignOut: () => {
+      void signOutUser();
+    },
+    onSyncNow: async () => {
+      if (!user) return { ok: false, message: 'Googleログインが必要です。' };
+      return syncWithCloudNow(user.uid);
+    },
+  };
 
   const handleChangeMatchMode = useCallback(
     (mode: MatchMode) => {
@@ -1520,6 +1668,28 @@ export default function App() {
           onStartLive={startLiveMatch}
           onStartReplay={startReplayMatch}
           liveBlockedReason={liveBlockedReason}
+          cloudAuth={{
+            signedIn: Boolean(user),
+            displayName: user?.displayName ?? null,
+            email: user?.email ?? null,
+            signingIn,
+            syncing: cloudSyncing,
+            cloudCount,
+            error: cloudError ?? authError,
+            onSignIn: () => {
+              void signInWithGoogle();
+            },
+            onSignOut: () => {
+              void signOutUser();
+            },
+            onSyncNow: () => {
+              if (user) void syncWithCloudNow(user.uid);
+            },
+            onClearError: () => {
+              setCloudError(null);
+              clearAuthError();
+            },
+          }}
         />
         {showArchive && (
           <ArchiveModal
@@ -1529,13 +1699,9 @@ export default function App() {
               setShowArchive(false);
               setArchiveInitialMatchId(null);
             }}
-            onClearAll={() => {
-              setArchive(clearMatchArchive());
-              void clearServerMatchArchive();
-              setShowArchive(false);
-              setArchiveInitialMatchId(null);
-            }}
+            onClearAll={handleClearAllArchive}
             onImportEntries={handleImportArchiveEntries}
+            cloudSync={cloudSyncProps}
           />
         )}
         {showLeaderboard && (
@@ -1673,28 +1839,6 @@ export default function App() {
               <span>{godMode ? '神視点 ON' : '神視点 OFF'}</span>
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setShowSimulation(true)}
-            aria-label="一括並列シミュレーション"
-            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap min-w-[40px] min-h-[40px] sm:min-h-[34px] justify-center ${
-              batchJob?.status === 'running'
-                ? 'bg-[#F0C975]/18 text-[#F5D68E]'
-                : 'text-[#DDD6C9] hover:text-[#F5D68E] hover:bg-[#F0C975]/10'
-            }`}
-          >
-            {batchJob?.status === 'running' ? (
-              <Loader2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 animate-spin text-[#F5D68E]" aria-hidden="true" />
-            ) : (
-              <Layers className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#F0C975]" aria-hidden="true" />
-            )}
-            <span className="hidden sm:inline font-mono-tabular">
-              {batchJob?.status === 'running'
-                ? `模擬戦 ${batchJob.completedCount + batchJob.failedCount + batchJob.cancelledCount}/${batchJob.config.totalMatches}`
-                : '模擬戦'}
-            </span>
-          </button>
 
           <button
             type="button"
@@ -2085,13 +2229,9 @@ export default function App() {
             setShowArchive(false);
             setArchiveInitialMatchId(null);
           }}
-          onClearAll={() => {
-            setArchive(clearMatchArchive());
-            void clearServerMatchArchive();
-            setShowArchive(false);
-            setArchiveInitialMatchId(null);
-          }}
+          onClearAll={handleClearAllArchive}
           onImportEntries={handleImportArchiveEntries}
+          cloudSync={cloudSyncProps}
         />
       )}
 

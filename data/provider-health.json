@@ -1,19 +1,19 @@
 {
-  "utcDay": "2026-12-31",
+  "utcDay": "2027-01-01",
   "entries": {
     "cloudflare": {
       "provider": "cloudflare",
       "configured": true,
-      "state": "daily_limit",
-      "errorCode": "CF_DAILY_LIMIT",
-      "message": "Cloudflare Workers AI の日次無料枠（Neurons）を使い切りました。日本時間 9:00（UTC 0:00）頃にリセットされます。",
-      "okCountToday": 0,
-      "rateLimitCountToday": 1,
+      "state": "ok",
+      "errorCode": null,
+      "message": null,
+      "okCountToday": 39,
+      "rateLimitCountToday": 0,
       "errorCountToday": 0,
-      "lastSuccessAt": null,
-      "lastErrorAt": 1798717558287,
-      "resetAt": 1798761600000,
-      "updatedAt": 1798717558287
+      "lastSuccessAt": 1798804620787,
+      "lastErrorAt": null,
+      "resetAt": null,
+      "updatedAt": 1798804620787
     },
     "openrouter": {
       "provider": "openrouter",
@@ -21,13 +21,13 @@
       "state": "error",
       "errorCode": "TIMEOUT",
       "message": "openrouter の応答がタイムアウトしました。",
-      "okCountToday": 4,
-      "rateLimitCountToday": 0,
-      "errorCountToday": 2,
-      "lastSuccessAt": 1798724762546,
-      "lastErrorAt": 1798724876744,
+      "okCountToday": 27,
+      "rateLimitCountToday": 1,
+      "errorCountToday": 9,
+      "lastSuccessAt": 1798802381026,
+      "lastErrorAt": 1798802411508,
       "resetAt": null,
-      "updatedAt": 1798724876744
+      "updatedAt": 1798802411508
     },
     "nvidia": {
       "provider": "nvidia",
@@ -35,13 +35,13 @@
       "state": "ok",
       "errorCode": null,
       "message": null,
-      "okCountToday": 24,
+      "okCountToday": 32,
       "rateLimitCountToday": 0,
-      "errorCountToday": 11,
-      "lastSuccessAt": 1798724882774,
-      "lastErrorAt": 1798724706592,
+      "errorCountToday": 2,
+      "lastSuccessAt": 1798802397303,
+      "lastErrorAt": 1798801682743,
       "resetAt": null,
-      "updatedAt": 1798724882774
+      "updatedAt": 1798802397303
     },
     "google": {
       "provider": "google",
@@ -49,13 +49,13 @@
       "state": "ok",
       "errorCode": null,
       "message": null,
-      "okCountToday": 6,
+      "okCountToday": 31,
       "rateLimitCountToday": 0,
       "errorCountToday": 0,
-      "lastSuccessAt": 1798724877468,
+      "lastSuccessAt": 1798802382412,
       "lastErrorAt": null,
       "resetAt": null,
-      "updatedAt": 1798724877468
+      "updatedAt": 1798802382412
     }
   }
 }

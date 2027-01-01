@@ -1,0 +1,676 @@
+{
+  "jobId": "sim-1798802353708",
+  "status": "running",
+  "config": {
+    "totalMatches": 4,
+    "concurrency": 4,
+    "villagePreset": "mix",
+    "matchMode": "all_versus",
+    "maxDiscussionRounds": 2,
+    "discussionTimeLimitSec": 180,
+    "avoidDailyLimited": true,
+    "autoSkipOnError": true
+  },
+  "startedAt": 1798802353708,
+  "endedAt": null,
+  "completedCount": 0,
+  "failedCount": 0,
+  "cancelledCount": 0,
+  "runningCount": 4,
+  "queuedCount": 0,
+  "totalCalls": 16,
+  "totalSkips": 0,
+  "totalErrors": 1,
+  "savedCount": 0,
+  "summaryFileName": "sim-1798802353708.json",
+  "wins": {
+    "village": 0,
+    "werewolf": 0,
+    "fox": 0
+  },
+  "etaMs": 1387200,
+  "matches": [
+    {
+      "index": 1,
+      "matchId": "sim-1798802353708-1",
+      "slotLane": 1,
+      "villagePreset": "fox10",
+      "villageLabel": "10人・妖狐",
+      "status": "running",
+      "day": 1,
+      "phase": "DAY_DISCUSSION",
+      "phaseLabel": "昼・議論",
+      "discussionRound": 1,
+      "maxDiscussionRounds": 2,
+      "speakerCompleted": 3,
+      "speakerTotal": 10,
+      "aliveCount": 10,
+      "totalPlayers": 10,
+      "activeActorName": "ユキ",
+      "activeModelLabel": "Gemma 4 31B",
+      "activeProvider": "google",
+      "lastEvent": "1日目 議論1周目: ユキが発言中",
+      "recentEvents": [
+        {
+          "timestamp": 1798802353783,
+          "level": "info",
+          "message": "1日目 議論開始"
+        },
+        {
+          "timestamp": 1798802353783,
+          "level": "info",
+          "message": "1日目 議論1周目: アオイが発言中"
+        },
+        {
+          "timestamp": 1798802354464,
+          "level": "info",
+          "message": "アオイ: 「皆さん、今日は初日です。情報が少ないので、まずは占い師に相談したいと思います。占い師さん、何か気づきましたか?」"
+        },
+        {
+          "timestamp": 1798802354464,
+          "level": "info",
+          "message": "1日目 議論1周目: カイトが発言中"
+        },
+        {
+          "timestamp": 1798802377124,
+          "level": "info",
+          "message": "カイト: 「初日ですし、まだ占い師さんも様子見かもしれませんね。無理にCOを急かすより、まずは各自の印象を話してから占い先を決めるのが良さそうだと思います。私…"
+        },
+        {
+          "timestamp": 1798802377124,
+          "level": "info",
+          "message": "1日目 議論1周目: レンが発言中"
+        },
+        {
+          "timestamp": 1798802381020,
+          "level": "info",
+          "message": "レン: 「初日だし、占い師さんの動きを見てから考えたいですね。アオイさんの言う通り、まずはCO周りを整理するのが良さそう。」"
+        },
+        {
+          "timestamp": 1798802381021,
+          "level": "info",
+          "message": "1日目 議論1周目: ユキが発言中"
+        }
+      ],
+      "turnCalls": 4,
+      "skippedTurns": 0,
+      "errorCount": 0,
+      "totalDays": null,
+      "winner": null,
+      "winReason": null,
+      "savedFileName": null,
+      "savedFileSizeBytes": null,
+      "logCount": null,
+      "startedAt": 1798802353781,
+      "endedAt": null,
+      "errorMessage": null,
+      "playersSummary": [
+        {
+          "name": "アオイ",
+          "provider": "cloudflare",
+          "modelLabel": "Llama 3.1 8B Fast",
+          "role": "人狼",
+          "alive": true
+        },
+        {
+          "name": "カイト",
+          "provider": "openrouter",
+          "modelLabel": "OpenRouter Free Router",
+          "role": "狂人",
+          "alive": true
+        },
+        {
+          "name": "レン",
+          "provider": "nvidia",
+          "modelLabel": "Nemotron 3 Ultra 550B",
+          "role": "人狼",
+          "alive": true
+        },
+        {
+          "name": "ユキ",
+          "provider": "google",
+          "modelLabel": "Gemma 4 31B",
+          "role": "占い師",
+          "alive": true
+        },
+        {
+          "name": "ハルト",
+          "provider": "cloudflare",
+          "modelLabel": "Mistral Small 3.1 24B",
+          "role": "霊媒師",
+          "alive": true
+        },
+        {
+          "name": "ミオ",
+          "provider": "openrouter",
+          "modelLabel": "LiquidAI: LFM3-1.7B",
+          "role": "村人",
+          "alive": true
+        },
+        {
+          "name": "ソラ",
+          "provider": "nvidia",
+          "modelLabel": "Qwen 4 35B A3B",
+          "role": "ハンター",
+          "alive": true
+        },
+        {
+          "name": "ヒナ",
+          "provider": "google",
+          "modelLabel": "Gemma 4 26B A4B",
+          "role": "騎士",
+          "alive": true
+        },
+        {
+          "name": "コウ",
+          "provider": "cloudflare",
+          "modelLabel": "Llama 4 Scout 17B",
+          "role": "村人",
+          "alive": true
+        },
+        {
+          "name": "リク",
+          "provider": "openrouter",
+          "modelLabel": "Z.ai: GLM 5.3",
+          "role": "妖狐",
+          "alive": true
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "matchId": "sim-1798802353708-2",
+      "slotLane": 2,
+      "villagePreset": "fox12",
+      "villageLabel": "12人・豪華",
+      "status": "running",
+      "day": 1,
+      "phase": "DAY_DISCUSSION",
+      "phaseLabel": "昼・議論",
+      "discussionRound": 1,
+      "maxDiscussionRounds": 2,
+      "speakerCompleted": 4,
+      "speakerTotal": 12,
+      "aliveCount": 12,
+      "totalPlayers": 12,
+      "activeActorName": "ハルト",
+      "activeModelLabel": "LiquidAI: LFM3-1.7B",
+      "activeProvider": "openrouter",
+      "lastEvent": "1日目 議論1周目: ハルトが発言中",
+      "recentEvents": [
+        {
+          "timestamp": 1798802362636,
+          "level": "info",
+          "message": "アオイ: 「初日ですね。私は村人です。まず共有者のお二人、COをお願いします。村の信頼の軸ができれば偽装を見抜きやすくなるはずです。占い師は潜伏でいいと思いま…"
+        },
+        {
+          "timestamp": 1798802362636,
+          "level": "info",
+          "message": "1日目 議論1周目: カイトが発言中"
+        },
+        {
+          "timestamp": 1798802375848,
+          "level": "info",
+          "message": "カイト: 「アオイさん同意です。共有者のCOは必須だと思います。私は村人です。占いは潜伏でいいとして、妖狐が吊られそうで恐れる人狼を吊る展開も考えたいですね。…"
+        },
+        {
+          "timestamp": 1798802375848,
+          "level": "info",
+          "message": "1日目 議論1周目: レンが発言中"
+        },
+        {
+          "timestamp": 1798802382413,
+          "level": "info",
+          "message": "レン: 「皆さん、初日は慎重に立ち回りましょう。アオイさんとカイトさんの意見に賛成です。まずは共有者の方、名乗り出てもらえますか？占い師の方は、潜伏されるとの…"
+        },
+        {
+          "timestamp": 1798802382413,
+          "level": "info",
+          "message": "1日目 議論1周目: ユキが発言中"
+        },
+        {
+          "timestamp": 1798802384404,
+          "level": "info",
+          "message": "ユキ: 「私もアオイさんとカイトさんの意見に賛成です。共有者のCOが早くてもいいと思います。私自身は村人陣営の騎士なので、誰かを守ることができます。今日は吊り…"
+        },
+        {
+          "timestamp": 1798802384404,
+          "level": "info",
+          "message": "1日目 議論1周目: ハルトが発言中"
+        }
+      ],
+      "turnCalls": 5,
+      "skippedTurns": 0,
+      "errorCount": 1,
+      "totalDays": null,
+      "winner": null,
+      "winReason": null,
+      "savedFileName": null,
+      "savedFileSizeBytes": null,
+      "logCount": null,
+      "startedAt": 1798802353786,
+      "endedAt": null,
+      "errorMessage": null,
+      "playersSummary": [
+        {
+          "name": "アオイ",
+          "provider": "openrouter",
+          "modelLabel": "Prime Intellect: INTELLECT-4",
+          "role": "村人",
+          "alive": true
+        },
+        {
+          "name": "カイト",
+          "provider": "nvidia",
+          "modelLabel": "Qwen 4 35B A3B",
+          "role": "人狼",
+          "alive": true
+        },
+        {
+          "name": "レン",
+          "provider": "google",
+          "modelLabel": "Gemma 4 26B A4B",
+          "role": "霊媒師",
+          "alive": true
+        },
+        {
+          "name": "ユキ",
+          "provider": "cloudflare",
+          "modelLabel": "Llama 3.3 70B Fast",
+          "role": "騎士",
+          "alive": true
+        },
+        {
+          "name": "ハルト",
+          "provider": "openrouter",
+          "modelLabel": "LiquidAI: LFM3-1.7B",
+          "role": "共有者",
+          "alive": true
+        },
+        {
+          "name": "ミオ",
+          "provider": "nvidia",
+          "modelLabel": "Nemotron 3 Nano Omni",
+          "role": "ハンター",
+          "alive": true
+        },
+        {
+          "name": "ソラ",
+          "provider": "google",
+          "modelLabel": "Gemma 4 31B",
+          "role": "占い師",
+          "alive": true
+        },
+        {
+          "name": "ヒナ",
+          "provider": "cloudflare",
+          "modelLabel": "Mistral Small 3.1 24B",
+          "role": "狂人",
+          "alive": true
+        },
+        {
+          "name": "コウ",
+          "provider": "openrouter",
+          "modelLabel": "Z.ai: GLM 5.3",
+          "role": "人狼",
+          "alive": true
+        },
+        {
+          "name": "リク",
+          "provider": "nvidia",
+          "modelLabel": "Nemotron 3.5 Super 120B",
+          "role": "人狼",
+          "alive": true
+        },
+        {
+          "name": "ナツ",
+          "provider": "google",
+          "modelLabel": "Gemma 4 26B A4B",
+          "role": "妖狐",
+          "alive": true
+        },
+        {
+          "name": "ケイ",
+          "provider": "cloudflare",
+          "modelLabel": "Llama 4 Scout 17B",
+          "role": "共有者",
+          "alive": true
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "matchId": "sim-1798802353708-3",
+      "slotLane": 3,
+      "villagePreset": "std12",
+      "villageLabel": "12人・定番",
+      "status": "running",
+      "day": 1,
+      "phase": "DAY_DISCUSSION",
+      "phaseLabel": "昼・議論",
+      "discussionRound": 1,
+      "maxDiscussionRounds": 2,
+      "speakerCompleted": 1,
+      "speakerTotal": 12,
+      "aliveCount": 12,
+      "totalPlayers": 12,
+      "activeActorName": "カイト",
+      "activeModelLabel": "Gemma 4 31B",
+      "activeProvider": "google",
+      "lastEvent": "1日目 議論1周目: カイトが発言中",
+      "recentEvents": [
+        {
+          "timestamp": 1798802353787,
+          "level": "info",
+          "message": "12人・定番 を開始"
+        },
+        {
+          "timestamp": 1798802353787,
+          "level": "info",
+          "message": "1日目の朝"
+        },
+        {
+          "timestamp": 1798802353787,
+          "level": "info",
+          "message": "1日目 議論開始"
+        },
+        {
+          "timestamp": 1798802353787,
+          "level": "info",
+          "message": "1日目 議論1周目: アオイが発言中"
+        },
+        {
+          "timestamp": 1798802371654,
+          "level": "info",
+          "message": "アオイ: 「昼の議論、早めに進めましょう。リクさんの発言が気になるので、彼の考えを詳しく教えていただけますか？また、ハルトさんやナツさんの意見も聞きたいです。…"
+        },
+        {
+          "timestamp": 1798802371654,
+          "level": "info",
+          "message": "1日目 議論1周目: カイトが発言中"
+        }
+      ],
+      "turnCalls": 2,
+      "skippedTurns": 0,
+      "errorCount": 0,
+      "totalDays": null,
+      "winner": null,
+      "winReason": null,
+      "savedFileName": null,
+      "savedFileSizeBytes": null,
+      "logCount": null,
+      "startedAt": 1798802353786,
+      "endedAt": null,
+      "errorMessage": null,
+      "playersSummary": [
+        {
+          "name": "アオイ",
+          "provider": "nvidia",
+          "modelLabel": "Nemotron 3 Nano Omni",
+          "role": "人狼",
+          "alive": true
+        },
+        {
+          "name": "カイト",
+          "provider": "google",
+          "modelLabel": "Gemma 4 31B",
+          "role": "霊媒師",
+          "alive": true
+        },
+        {
+          "name": "レン",
+          "provider": "cloudflare",
+          "modelLabel": "Mistral Small 3.1 24B",
+          "role": "村人",
+          "alive": true
+        },
+        {
+          "name": "ユキ",
+          "provider": "openrouter",
+          "modelLabel": "Recursive: Flint 1.1",
+          "role": "狂人",
+          "alive": true
+        },
+        {
+          "name": "ハルト",
+          "provider": "nvidia",
+          "modelLabel": "Qwen 4 35B A3B",
+          "role": "人狼",
+          "alive": true
+        },
+        {
+          "name": "ミオ",
+          "provider": "google",
+          "modelLabel": "Gemma 4 26B A4B",
+          "role": "村人",
+          "alive": true
+        },
+        {
+          "name": "ソラ",
+          "provider": "cloudflare",
+          "modelLabel": "Llama 4 Scout 17B",
+          "role": "騎士",
+          "alive": true
+        },
+        {
+          "name": "ヒナ",
+          "provider": "openrouter",
+          "modelLabel": "LiquidAI: LFM3-1.7B",
+          "role": "村人",
+          "alive": true
+        },
+        {
+          "name": "コウ",
+          "provider": "nvidia",
+          "modelLabel": "Nemotron 3.5 Lightning 30B",
+          "role": "村人",
+          "alive": true
+        },
+        {
+          "name": "リク",
+          "provider": "google",
+          "modelLabel": "Gemma 4 31B",
+          "role": "村人",
+          "alive": true
+        },
+        {
+          "name": "ナツ",
+          "provider": "cloudflare",
+          "modelLabel": "Llama 3.1 8B Fast",
+          "role": "人狼",
+          "alive": true
+        },
+        {
+          "name": "ケイ",
+          "provider": "openrouter",
+          "modelLabel": "Z.ai: GLM 5.3",
+          "role": "占い師",
+          "alive": true
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "matchId": "sim-1798802353708-4",
+      "slotLane": 4,
+      "villagePreset": "full9",
+      "villageLabel": "9人・共有狐",
+      "status": "running",
+      "day": 1,
+      "phase": "DAY_DISCUSSION",
+      "phaseLabel": "昼・議論",
+      "discussionRound": 1,
+      "maxDiscussionRounds": 2,
+      "speakerCompleted": 4,
+      "speakerTotal": 9,
+      "aliveCount": 9,
+      "totalPlayers": 9,
+      "activeActorName": "ハルト",
+      "activeModelLabel": "Gemma 4 31B",
+      "activeProvider": "google",
+      "lastEvent": "1日目 議論1周目: ハルトが発言中",
+      "recentEvents": [
+        {
+          "timestamp": 1798802358563,
+          "level": "info",
+          "message": "アオイ: 「皆さん、お疲れ様です。占い師のアオイです。昨夜、ソラさんを占ったところ、人狼ではなかったという結果が出ています。まずは私の結果を共有しておきますね…"
+        },
+        {
+          "timestamp": 1798802358563,
+          "level": "info",
+          "message": "1日目 議論1周目: カイトが発言中"
+        },
+        {
+          "timestamp": 1798802359876,
+          "level": "info",
+          "message": "カイト: 「カイトです。占い師のアオイさんがソラさんを占って人狼ではないと。私はまだ役職を明かしませんが、情報を整理しましょう。皆さん、積極的に発言して村を混…"
+        },
+        {
+          "timestamp": 1798802359876,
+          "level": "info",
+          "message": "1日目 議論1周目: レンが発言中"
+        },
+        {
+          "timestamp": 1798802381026,
+          "level": "info",
+          "message": "レン: 「占い師COありがとうございます。ソラさん白確定ですね。他に役職持ちの方はいますか？慎重に情報整理していきましょう。」"
+        },
+        {
+          "timestamp": 1798802381026,
+          "level": "info",
+          "message": "1日目 議論1周目: ユキが発言中"
+        },
+        {
+          "timestamp": 1798802397303,
+          "level": "info",
+          "message": "ユキ: 「ユキです。占い師さんの結果、ありがとうございます。ソラさんが白だとわかって少し安心しました。まだ初日なので、皆さん焦らずに情報を出し合いましょう。私…"
+        },
+        {
+          "timestamp": 1798802397303,
+          "level": "info",
+          "message": "1日目 議論1周目: ハルトが発言中"
+        }
+      ],
+      "turnCalls": 5,
+      "skippedTurns": 0,
+      "errorCount": 0,
+      "totalDays": null,
+      "winner": null,
+      "winReason": null,
+      "savedFileName": null,
+      "savedFileSizeBytes": null,
+      "logCount": null,
+      "startedAt": 1798802353788,
+      "endedAt": null,
+      "errorMessage": null,
+      "playersSummary": [
+        {
+          "name": "アオイ",
+          "provider": "google",
+          "modelLabel": "Gemma 4 26B A4B",
+          "role": "占い師",
+          "alive": true
+        },
+        {
+          "name": "カイト",
+          "provider": "cloudflare",
+          "modelLabel": "Llama 4 Scout 17B",
+          "role": "人狼",
+          "alive": true
+        },
+        {
+          "name": "レン",
+          "provider": "openrouter",
+          "modelLabel": "LiquidAI: LFM3-1.7B",
+          "role": "妖狐",
+          "alive": true
+        },
+        {
+          "name": "ユキ",
+          "provider": "nvidia",
+          "modelLabel": "Nemotron 3.5 Super 120B",
+          "role": "共有者",
+          "alive": true
+        },
+        {
+          "name": "ハルト",
+          "provider": "google",
+          "modelLabel": "Gemma 4 31B",
+          "role": "騎士",
+          "alive": true
+        },
+        {
+          "name": "ミオ",
+          "provider": "cloudflare",
+          "modelLabel": "Mistral Small 3.1 24B",
+          "role": "共有者",
+          "alive": true
+        },
+        {
+          "name": "ソラ",
+          "provider": "openrouter",
+          "modelLabel": "Particle AI: Particle-1",
+          "role": "霊媒師",
+          "alive": true
+        },
+        {
+          "name": "ヒナ",
+          "provider": "nvidia",
+          "modelLabel": "Qwen 4 35B A3B",
+          "role": "狂人",
+          "alive": true
+        },
+        {
+          "name": "コウ",
+          "provider": "google",
+          "modelLabel": "Gemma 4 26B A4B",
+          "role": "人狼",
+          "alive": true
+        }
+      ]
+    }
+  ],
+  "recentEvents": [
+    {
+      "id": 1,
+      "timestamp": 1798802353779,
+      "matchIndex": null,
+      "slotLane": null,
+      "level": "info",
+      "message": "4戦（4並列）のシミュレーションを開始しました。窓口: CF / OR / NV / GM"
+    },
+    {
+      "id": 2,
+      "timestamp": 1798802353782,
+      "matchIndex": 1,
+      "slotLane": 1,
+      "level": "info",
+      "message": "#1 10人・妖狐 を開始"
+    },
+    {
+      "id": 3,
+      "timestamp": 1798802353786,
+      "matchIndex": 2,
+      "slotLane": 2,
+      "level": "info",
+      "message": "#2 12人・豪華 を開始"
+    },
+    {
+      "id": 4,
+      "timestamp": 1798802353787,
+      "matchIndex": 3,
+      "slotLane": 3,
+      "level": "info",
+      "message": "#3 12人・定番 を開始"
+    },
+    {
+      "id": 5,
+      "timestamp": 1798802353788,
+      "matchIndex": 4,
+      "slotLane": 4,
+      "level": "info",
+      "message": "#4 9人・共有狐 を開始"
+    }
+  ],
+  "warningMessage": null
+}

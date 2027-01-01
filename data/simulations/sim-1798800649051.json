@@ -1,0 +1,204 @@
+{
+  "jobId": "sim-1798800649051",
+  "status": "completed",
+  "config": {
+    "totalMatches": 1,
+    "concurrency": 1,
+    "villagePreset": "standard6",
+    "matchMode": "all_versus",
+    "maxDiscussionRounds": 2,
+    "discussionTimeLimitSec": 180,
+    "avoidDailyLimited": true,
+    "autoSkipOnError": true
+  },
+  "startedAt": 1798800649051,
+  "endedAt": 1798801021264,
+  "completedCount": 1,
+  "failedCount": 0,
+  "cancelledCount": 0,
+  "runningCount": 0,
+  "queuedCount": 0,
+  "totalCalls": 18,
+  "totalSkips": 2,
+  "totalErrors": 2,
+  "savedCount": 1,
+  "summaryFileName": "sim-1798800649051.json",
+  "wins": {
+    "village": 1,
+    "werewolf": 0,
+    "fox": 0
+  },
+  "etaMs": null,
+  "matches": [
+    {
+      "index": 1,
+      "matchId": "sim-1798800649051-1",
+      "slotLane": 1,
+      "villagePreset": "standard6",
+      "villageLabel": "6人・基本",
+      "status": "completed",
+      "day": 1,
+      "phase": "GAME_OVER",
+      "phaseLabel": "終局",
+      "discussionRound": 2,
+      "maxDiscussionRounds": 2,
+      "speakerCompleted": 5,
+      "speakerTotal": 5,
+      "aliveCount": 5,
+      "totalPlayers": 6,
+      "activeActorName": null,
+      "activeModelLabel": null,
+      "activeProvider": null,
+      "lastEvent": "終局・村人陣営の勝利（2027-01-01_sim-1798800649051-1.json）",
+      "recentEvents": [
+        {
+          "timestamp": 1798800949851,
+          "level": "info",
+          "message": "1日目 投票: ユキが投票中"
+        },
+        {
+          "timestamp": 1798800990102,
+          "level": "info",
+          "message": "ユキ → アオイ に投票"
+        },
+        {
+          "timestamp": 1798800990102,
+          "level": "info",
+          "message": "1日目 投票: ハルトが投票中"
+        },
+        {
+          "timestamp": 1798800992751,
+          "level": "info",
+          "message": "ハルト → アオイ に投票"
+        },
+        {
+          "timestamp": 1798800992751,
+          "level": "info",
+          "message": "1日目 投票: ミオが投票中"
+        },
+        {
+          "timestamp": 1798801021261,
+          "level": "info",
+          "message": "ミオ: 投票棄権"
+        },
+        {
+          "timestamp": 1798801021261,
+          "level": "info",
+          "message": "1日目 追放: アオイ"
+        },
+        {
+          "timestamp": 1798801021263,
+          "level": "save",
+          "message": "終局・村人陣営の勝利（2027-01-01_sim-1798800649051-1.json）"
+        }
+      ],
+      "turnCalls": 18,
+      "skippedTurns": 2,
+      "errorCount": 2,
+      "totalDays": 1,
+      "winner": "village",
+      "winReason": "人狼がすべて追放され、村に静寂が戻りました。",
+      "savedFileName": "2027-01-01_sim-1798800649051-1.json",
+      "savedFileSizeBytes": 17779,
+      "logCount": 23,
+      "startedAt": 1798800649054,
+      "endedAt": 1798801021263,
+      "errorMessage": null,
+      "playersSummary": [
+        {
+          "name": "アオイ",
+          "provider": "cloudflare",
+          "modelLabel": "Llama 3.1 8B Fast",
+          "role": "人狼",
+          "alive": false
+        },
+        {
+          "name": "カイト",
+          "provider": "openrouter",
+          "modelLabel": "OpenRouter Free Router",
+          "role": "村人",
+          "alive": true
+        },
+        {
+          "name": "レン",
+          "provider": "nvidia",
+          "modelLabel": "Nemotron 3 Ultra 550B",
+          "role": "狂人",
+          "alive": true
+        },
+        {
+          "name": "ユキ",
+          "provider": "google",
+          "modelLabel": "Gemma 4 31B",
+          "role": "占い師",
+          "alive": true
+        },
+        {
+          "name": "ハルト",
+          "provider": "cloudflare",
+          "modelLabel": "Mistral Small 3.1 24B",
+          "role": "村人",
+          "alive": true
+        },
+        {
+          "name": "ミオ",
+          "provider": "openrouter",
+          "modelLabel": "LiquidAI: LFM3-1.7B",
+          "role": "騎士",
+          "alive": true
+        }
+      ]
+    }
+  ],
+  "recentEvents": [
+    {
+      "id": 1,
+      "timestamp": 1798800649052,
+      "matchIndex": null,
+      "slotLane": null,
+      "level": "info",
+      "message": "1戦（1並列）のシミュレーションを開始しました。窓口: CF / OR / NV / GM"
+    },
+    {
+      "id": 2,
+      "timestamp": 1798800649055,
+      "matchIndex": 1,
+      "slotLane": 1,
+      "level": "info",
+      "message": "#1 6人・基本 を開始"
+    },
+    {
+      "id": 3,
+      "timestamp": 1798800926387,
+      "matchIndex": 1,
+      "slotLane": 1,
+      "level": "info",
+      "message": "#1 1日目 投票フェーズへ"
+    },
+    {
+      "id": 4,
+      "timestamp": 1798801021261,
+      "matchIndex": 1,
+      "slotLane": 1,
+      "level": "info",
+      "message": "#1 1日目 追放: アオイ"
+    },
+    {
+      "id": 5,
+      "timestamp": 1798801021263,
+      "matchIndex": 1,
+      "slotLane": 1,
+      "level": "save",
+      "message": "#1 決着（村人陣営の勝利・1日）→ JSON保存: 2027-01-01_sim-1798800649051-1.json"
+    },
+    {
+      "id": 6,
+      "timestamp": 1798801021264,
+      "matchIndex": null,
+      "slotLane": null,
+      "level": "win",
+      "message": "全対局が完了しました（完了 1戦 / 村1 · 狼0 · 狐0 / JSON保存 1件）。"
+    }
+  ],
+  "warningMessage": null
+}
