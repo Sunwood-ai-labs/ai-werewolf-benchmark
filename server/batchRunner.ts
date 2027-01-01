@@ -5,15 +5,15 @@ import type {
   BatchJobSnapshot,
   BatchMatchProgress,
   BatchSimulationConfig,
-} from '../src/game/batchTypes';
+} from '../src/game/batchTypes.ts';
 import {
   buildBatchSeats,
   estimateBatchEtaMs,
   resolveAvailableProviders,
   resolveBatchPresetForMatch,
-} from '../src/game/batchHelpers';
-import { buildMatchArchiveEntry } from '../src/game/archive';
-import { PHASE_LABELS, PROVIDER_META, ROLE_META, VILLAGE_PRESETS } from '../src/game/models';
+} from '../src/game/batchHelpers.ts';
+import { buildMatchArchiveEntry } from '../src/game/archive.ts';
+import { PHASE_LABELS, PROVIDER_META, ROLE_META, VILLAGE_PRESETS } from '../src/game/models.ts';
 import {
   appendLog,
   buildSystemPrompt,
@@ -28,7 +28,7 @@ import {
   nextNightPhase,
   resolveNightActions,
   tallyVotes,
-} from '../src/game/rules';
+} from '../src/game/rules.ts';
 import type {
   AiTurnParsed,
   GameState,
@@ -38,7 +38,7 @@ import type {
   ProviderHealthMap,
   ProviderId,
   ProviderStatus,
-} from '../src/game/types';
+} from '../src/game/types.ts';
 
 export interface BatchRunnerDeps {
   callTurn: (params: {
@@ -52,10 +52,12 @@ export interface BatchRunnerDeps {
   getModels: () => Promise<Record<ProviderId, ModelOption[]>>;
   getProviderStatus: () => ProviderStatus;
   getProviderHealth: () => ProviderHealthMap;
-  saveMatchFile: (entry: MatchArchiveEntry) => string; // returns absolute file path
+  saveMatchFile: (entry: MatchArchiveEntry) => string | { filePath: string; sizeBytes?: number; logCount?: number };
+  saveBatchSummary?: (snapshot: BatchJobSnapshot) => string; // returns filename or path
 }
 
-const MAX_RECENT_EVENTS = 100;
+const MAX_RECENT_EVENTS = 120;
+const MAX_MATCH_EVENTS = 8;
 const MAX_SIM_DAYS = 10;
 
 class BatchAbortError extends Error {
@@ -75,6 +77,39 @@ export class BatchSimulationManager {
   private currentJob: BatchJobSnapshot | null = null;
   private abortController: AbortController | null = null;
   private nextEventId = 1;
+  private activeSaveSummary: ((snapshot: BatchJobSnapshot) => string) | null = null;
+
+  public restoreSnapshot(snapshot: BatchJobSnapshot | null): void {
+    if (!snapshot || typeof snapshot !== 'object' || !snapshot.jobId) return;
+    if (snapshot.status === 'running') {
+      const now = Date.now();
+      const restoredMatches = (snapshot.matches ?? []).map((m) =>
+        m.status === 'running' || m.status === 'queued'
+          ? {
+              ...m,
+              status: 'cancelled' as const,
+              endedAt: m.endedAt ?? now,
+              lastEvent: 'サーバー再起動のため中断されました',
+            }
+          : m
+      );
+      this.currentJob = {
+        ...snapshot,
+        status: 'cancelled',
+        endedAt: snapshot.endedAt ?? now,
+        etaMs: null,
+        matches: restoredMatches,
+        warningMessage:
+          snapshot.warningMessage ??
+          'サーバー再起動により前回の実行が中断されました（完了済みの対戦JSONは保持されています）。',
+      };
+      this.recomputeCounters();
+    } else {
+      this.currentJob = snapshot;
+    }
+    const maxId = this.currentJob.recentEvents.reduce((acc, ev) => Math.max(acc, ev.id || 0), 0);
+    this.nextEventId = maxId + 1;
+  }
 
   public getSnapshot(): BatchJobSnapshot | null {
     if (!this.currentJob) return null;
@@ -85,10 +120,25 @@ export class BatchSimulationManager {
       etaMs: estimateBatchEtaMs(snap),
       matches: snap.matches.map((m) => ({
         ...m,
+        recentEvents: m.recentEvents ? m.recentEvents.map((ev) => ({ ...ev })) : [],
         playersSummary: m.playersSummary.map((p) => ({ ...p })),
       })),
       recentEvents: snap.recentEvents.map((e) => ({ ...e })),
     };
+  }
+
+  private persistSummary(): void {
+    if (!this.currentJob || !this.activeSaveSummary) return;
+    try {
+      const snap = this.getSnapshot();
+      if (!snap) return;
+      const saved = this.activeSaveSummary(snap);
+      if (saved) {
+        this.currentJob.summaryFileName = path.basename(saved);
+      }
+    } catch {
+      // Non-fatal summary write error
+    }
   }
 
   public isRunning(): boolean {
@@ -184,12 +234,17 @@ export class BatchSimulationManager {
         day: 1,
         phase: 'ROLE_REVEAL',
         phaseLabel: PHASE_LABELS.ROLE_REVEAL,
+        discussionRound: 0,
+        maxDiscussionRounds: config.maxDiscussionRounds,
+        speakerCompleted: 0,
+        speakerTotal: preset.playerCount,
         aliveCount: preset.playerCount,
         totalPlayers: preset.playerCount,
         activeActorName: null,
         activeModelLabel: null,
         activeProvider: null,
         lastEvent: '開始待ち',
+        recentEvents: [],
         turnCalls: 0,
         skippedTurns: 0,
         errorCount: 0,
@@ -197,6 +252,8 @@ export class BatchSimulationManager {
         winner: null,
         winReason: null,
         savedFileName: null,
+        savedFileSizeBytes: null,
+        logCount: null,
         startedAt: null,
         endedAt: null,
         errorMessage: null,
@@ -205,6 +262,7 @@ export class BatchSimulationManager {
     });
 
     this.nextEventId = 1;
+    this.activeSaveSummary = deps.saveBatchSummary ?? null;
     this.abortController = new AbortController();
     this.currentJob = {
       jobId,
@@ -221,6 +279,7 @@ export class BatchSimulationManager {
       totalSkips: 0,
       totalErrors: 0,
       savedCount: 0,
+      summaryFileName: `${jobId}.json`,
       wins: { village: 0, werewolf: 0, fox: 0 },
       etaMs: null,
       matches,
@@ -237,6 +296,7 @@ export class BatchSimulationManager {
     if (warningMessage) {
       this.pushEvent(null, null, 'warn', warningMessage);
     }
+    this.persistSummary();
 
     const signal = this.abortController.signal;
     void this.runPool(config, pools, providerSelection.providers, deps, signal);
@@ -310,12 +370,28 @@ export class BatchSimulationManager {
     this.currentJob.wins = wins;
   }
 
-  private syncMatchFromState(m: BatchMatchProgress, state: GameState, lastEvent?: string): void {
+  private syncMatchFromState(
+    m: BatchMatchProgress,
+    state: GameState,
+    lastEvent?: string,
+    eventLevel: BatchEventLevel = 'info'
+  ): void {
     m.day = state.day;
     m.phase = state.phase;
     m.phaseLabel = PHASE_LABELS[state.phase] ?? state.phase;
-    m.aliveCount = state.players.filter((p) => p.alive).length;
+    m.discussionRound = state.discussionRound;
+    m.maxDiscussionRounds = state.maxDiscussionRounds;
+    const aliveList = state.players.filter((p) => p.alive);
+    m.aliveCount = aliveList.length;
     m.totalPlayers = state.players.length;
+    if (state.phase === 'DAY_DISCUSSION' || state.phase === 'DAY_VOTE') {
+      const spTotal = Math.max(1, aliveList.length);
+      m.speakerTotal = spTotal;
+      m.speakerCompleted = Math.max(0, Math.min(spTotal, spTotal - state.speakerQueue.length));
+    } else if (state.phase === 'GAME_OVER') {
+      m.speakerTotal = aliveList.length;
+      m.speakerCompleted = aliveList.length;
+    }
     m.skippedTurns = state.skippedTurns;
     const active = state.activeActorId
       ? state.players.find((p) => p.id === state.activeActorId) ?? null
@@ -330,7 +406,22 @@ export class BatchSimulationManager {
       role: ROLE_META[p.role].label,
       alive: p.alive,
     }));
-    if (lastEvent) m.lastEvent = summarizeSnippet(lastEvent, 72);
+    if (lastEvent) {
+      const summarized = summarizeSnippet(lastEvent, 80);
+      m.lastEvent = summarized;
+      if (!m.recentEvents) m.recentEvents = [];
+      const prev = m.recentEvents[m.recentEvents.length - 1];
+      if (!prev || prev.message !== summarized) {
+        m.recentEvents.push({
+          timestamp: Date.now(),
+          level: eventLevel,
+          message: summarized,
+        });
+        if (m.recentEvents.length > MAX_MATCH_EVENTS) {
+          m.recentEvents.splice(0, m.recentEvents.length - MAX_MATCH_EVENTS);
+        }
+      }
+    }
   }
 
   private async runPool(
@@ -393,6 +484,7 @@ export class BatchSimulationManager {
         `全対局が完了しました（完了 ${this.currentJob.completedCount}戦 / 村${this.currentJob.wins.village} · 狼${this.currentJob.wins.werewolf} · 狐${this.currentJob.wins.fox} / JSON保存 ${this.currentJob.savedCount}件）。`
       );
     }
+    this.persistSummary();
   }
 
   private async runSingleMatch(
@@ -1160,19 +1252,27 @@ export class BatchSimulationManager {
         throw new Error('終局データの生成に失敗しました。');
       }
 
-      const savedPath = deps.saveMatchFile(archiveEntry);
+      const saveResult = deps.saveMatchFile(archiveEntry);
+      const savedPath = typeof saveResult === 'string' ? saveResult : saveResult.filePath;
       const savedFileName = path.basename(savedPath);
+      const savedFileSizeBytes =
+        typeof saveResult === 'string' ? null : (saveResult.sizeBytes ?? null);
+      const logCount =
+        typeof saveResult === 'string' ? archiveEntry.logs.length : (saveResult.logCount ?? archiveEntry.logs.length);
 
       slot.status = 'completed';
       slot.winner = archiveEntry.winner;
       slot.winReason = archiveEntry.winReason;
       slot.totalDays = archiveEntry.totalDays;
       slot.savedFileName = savedFileName;
+      slot.savedFileSizeBytes = savedFileSizeBytes;
+      slot.logCount = logCount;
       slot.endedAt = Date.now();
       this.syncMatchFromState(
         slot,
         state,
-        `終局・${getFactionLabel(archiveEntry.winner)}（${savedFileName}）`
+        `終局・${getFactionLabel(archiveEntry.winner)}（${savedFileName}）`,
+        'save'
       );
       this.recomputeCounters();
 
@@ -1182,6 +1282,7 @@ export class BatchSimulationManager {
         'save',
         `#${slot.index} 決着（${getFactionLabel(archiveEntry.winner)}・${archiveEntry.totalDays}日）→ JSON保存: ${savedFileName}`
       );
+      this.persistSummary();
     } catch (err) {
       if (err instanceof BatchAbortError || signal.aborted) {
         slot.status = 'cancelled';
@@ -1189,6 +1290,7 @@ export class BatchSimulationManager {
         slot.lastEvent = '中断されました';
         this.recomputeCounters();
         this.pushEvent(slot.index, lane, 'warn', `#${slot.index} を中断しました`);
+        this.persistSummary();
         return;
       }
       const msg = err instanceof Error ? err.message : '対局中にエラーが発生しました。';
@@ -1198,6 +1300,7 @@ export class BatchSimulationManager {
       slot.lastEvent = `エラー: ${msg}`;
       this.recomputeCounters();
       this.pushEvent(slot.index, lane, 'error', `#${slot.index} 失敗: ${msg}`);
+      this.persistSummary();
     }
   }
 }

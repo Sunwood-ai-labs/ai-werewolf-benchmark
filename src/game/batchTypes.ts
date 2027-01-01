@@ -1,4 +1,4 @@
-import type { FactionId, GamePhase, MatchMode, ProviderId, VillagePresetId } from './types';
+import type { FactionId, GamePhase, MatchMode, ProviderId, VillagePresetId } from './types.ts';
 
 export type BatchVillageChoice = 'mix' | VillagePresetId;
 
@@ -30,6 +30,12 @@ export interface BatchPlayerSummary {
   alive: boolean;
 }
 
+export interface BatchMatchEvent {
+  timestamp: number;
+  level: BatchEventLevel;
+  message: string;
+}
+
 export interface BatchMatchProgress {
   index: number; // 1-based display index
   matchId: string;
@@ -40,12 +46,17 @@ export interface BatchMatchProgress {
   day: number;
   phase: GamePhase;
   phaseLabel: string;
+  discussionRound?: number;
+  maxDiscussionRounds?: number;
+  speakerCompleted?: number;
+  speakerTotal?: number;
   aliveCount: number;
   totalPlayers: number;
   activeActorName: string | null;
   activeModelLabel: string | null;
   activeProvider: ProviderId | null;
   lastEvent: string;
+  recentEvents?: BatchMatchEvent[];
   turnCalls: number;
   skippedTurns: number;
   errorCount: number;
@@ -53,6 +64,8 @@ export interface BatchMatchProgress {
   winner: FactionId | null;
   winReason: string | null;
   savedFileName: string | null;
+  savedFileSizeBytes?: number | null;
+  logCount?: number | null;
   startedAt: number | null;
   endedAt: number | null;
   errorMessage: string | null;
@@ -85,6 +98,7 @@ export interface BatchJobSnapshot {
   totalSkips: number;
   totalErrors: number;
   savedCount: number;
+  summaryFileName?: string | null;
   wins: {
     village: number;
     werewolf: number;
@@ -94,4 +108,19 @@ export interface BatchJobSnapshot {
   matches: BatchMatchProgress[];
   recentEvents: BatchEventEntry[];
   warningMessage: string | null;
+}
+
+export interface BatchSummaryListItem {
+  jobId: string;
+  status: BatchJobStatus;
+  startedAt: number;
+  endedAt: number | null;
+  totalMatches: number;
+  concurrency: number;
+  completedCount: number;
+  failedCount: number;
+  cancelledCount: number;
+  savedCount: number;
+  wins: { village: number; werewolf: number; fox: number };
+  summaryFileName: string;
 }

@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {
   buildBatchProgressPercent,
   buildBatchSeats,
+  computeMatchPhaseStep,
+  computeMatchProgressPercent,
+  formatBytesCompact,
   formatDurationCompact,
   resolveAvailableProviders,
   resolveBatchPresetForMatch,
@@ -111,4 +114,45 @@ test('formatDurationCompact and buildBatchProgressPercent handle edge values', (
     }),
     40
   );
+});
+
+test('formatBytesCompact, computeMatchPhaseStep, and computeMatchProgressPercent work across phases', () => {
+  assert.equal(formatBytesCompact(null), '--');
+  assert.equal(formatBytesCompact(512), '512 B');
+  assert.equal(formatBytesCompact(2048), '2.0 KB');
+  assert.equal(formatBytesCompact(2 * 1024 * 1024), '2.00 MB');
+
+  assert.equal(computeMatchPhaseStep('ROLE_REVEAL', 'queued'), 0);
+  assert.equal(computeMatchPhaseStep('DAY_DISCUSSION', 'running'), 1);
+  assert.equal(computeMatchPhaseStep('DAY_VOTE', 'running'), 2);
+  assert.equal(computeMatchPhaseStep('DAY_EXILE', 'running'), 3);
+  assert.equal(computeMatchPhaseStep('NIGHT_WEREWOLF', 'running'), 4);
+  assert.equal(computeMatchPhaseStep('NIGHT_RESOLVE', 'running'), 5);
+  assert.equal(computeMatchPhaseStep('GAME_OVER', 'completed'), 6);
+
+  assert.equal(
+    computeMatchProgressPercent({ status: 'queued', phase: 'ROLE_REVEAL', aliveCount: 6, totalPlayers: 6 }),
+    0
+  );
+  assert.equal(
+    computeMatchProgressPercent({ status: 'completed', phase: 'GAME_OVER', aliveCount: 3, totalPlayers: 6 }),
+    100
+  );
+  const discussionPct = computeMatchProgressPercent({
+    status: 'running',
+    phase: 'DAY_DISCUSSION',
+    aliveCount: 8,
+    totalPlayers: 9,
+    discussionRound: 1,
+    maxDiscussionRounds: 2,
+    speakerCompleted: 4,
+    speakerTotal: 8,
+  });
+  const nightPct = computeMatchProgressPercent({
+    status: 'running',
+    phase: 'NIGHT_WEREWOLF',
+    aliveCount: 8,
+    totalPlayers: 9,
+  });
+  assert.ok(discussionPct > 0 && discussionPct < nightPct && nightPct < 100);
 });

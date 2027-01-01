@@ -6,7 +6,9 @@ import {
   EyeOff,
   FastForward,
   Home,
+  Layers,
   LayoutGrid,
+  Loader2,
   Pause,
   Play,
   RotateCcw,
@@ -1671,6 +1673,50 @@ export default function App() {
               <span>{godMode ? '神視点 ON' : '神視点 OFF'}</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowSimulation(true)}
+            aria-label="一括並列シミュレーション"
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap min-w-[40px] min-h-[40px] sm:min-h-[34px] justify-center ${
+              batchJob?.status === 'running'
+                ? 'bg-[#F0C975]/18 text-[#F5D68E]'
+                : 'text-[#DDD6C9] hover:text-[#F5D68E] hover:bg-[#F0C975]/10'
+            }`}
+          >
+            {batchJob?.status === 'running' ? (
+              <Loader2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 animate-spin text-[#F5D68E]" aria-hidden="true" />
+            ) : (
+              <Layers className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#F0C975]" aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline font-mono-tabular">
+              {batchJob?.status === 'running'
+                ? `模擬戦 ${batchJob.completedCount + batchJob.failedCount + batchJob.cancelledCount}/${batchJob.config.totalMatches}`
+                : '模擬戦'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSimulation(true)}
+            aria-label="一括並列シミュレーション"
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap min-w-[40px] min-h-[40px] sm:min-h-[34px] justify-center ${
+              batchJob?.status === 'running'
+                ? 'bg-[#F0C975]/18 text-[#F5D68E]'
+                : 'text-[#DDD6C9] hover:text-[#F5D68E] hover:bg-[#F0C975]/10'
+            }`}
+          >
+            {batchJob?.status === 'running' ? (
+              <Loader2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 animate-spin text-[#F5D68E]" aria-hidden="true" />
+            ) : (
+              <Layers className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#F0C975]" aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline font-mono-tabular">
+              {batchJob?.status === 'running'
+                ? `模擬戦 ${batchJob.completedCount + batchJob.failedCount + batchJob.cancelledCount}/${batchJob.config.totalMatches}`
+                : '模擬戦'}
+            </span>
+          </button>
 
           <button
             type="button"

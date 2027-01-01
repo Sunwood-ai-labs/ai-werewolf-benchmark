@@ -8,7 +8,9 @@ import {
   ChevronUp,
   Clock,
   Cpu,
+  Download,
   FileJson,
+  History,
   Layers,
   Loader2,
   Play,
@@ -20,19 +22,25 @@ import {
 import {
   DEFAULT_BATCH_CONFIG,
   buildBatchProgressPercent,
+  computeMatchPhaseStep,
+  computeMatchProgressPercent,
+  formatBytesCompact,
   formatDurationCompact,
   resolveAvailableProviders,
 } from '../game/batchHelpers';
 import type {
+  BatchEventLevel,
   BatchJobSnapshot,
   BatchMatchProgress,
   BatchSimulationConfig,
+  BatchSummaryListItem,
   BatchVillageChoice,
 } from '../game/batchTypes';
-import { PROVIDER_META, VILLAGE_PRESET_LIST } from '../game/models';
+import { ALL_PROVIDER_ORDER, PROVIDER_META, VILLAGE_PRESET_LIST } from '../game/models';
 import { getFactionLabel } from '../game/rules';
 import type {
   MatchMode,
+  ProviderHealthEntry,
   ProviderHealthMap,
   ProviderId,
   ProviderStatus,
@@ -63,9 +71,35 @@ const MODE_OPTIONS: Array<{ id: MatchMode; label: string }> = [
   { id: 'cloudflare_only', label: 'Cloudflare のみ' },
 ];
 
+const PHASE_STEP_LABELS = ['配役', '議論', '投票', '追放', '夜', '判定', '決着'] as const;
+
+type MatchFilterId = 'all' | 'running' | 'completed' | 'queued' | 'issue';
+type EventFilterId = 'all' | 'save' | 'win' | 'alert';
+
 function formatTimeHm(ms: number | null): string {
   if (!ms) return '';
   return new Date(ms).toLocaleTimeString('ja-JP', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Asia/Tokyo',
+  });
+}
+
+function formatTimeHms(ms: number | null): string {
+  if (!ms) return '';
+  return new Date(ms).toLocaleTimeString('ja-JP', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    timeZone: 'Asia/Tokyo',
+  });
+}
+
+function formatDateTimeJp(ms: number | null): string {
+  if (!ms) return '--';
+  return new Date(ms).toLocaleString('ja-JP', {
+    month: '2-digit',
+    day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
     timeZone: 'Asia/Tokyo',
@@ -78,6 +112,30 @@ function getProviderPillClass(provider: ProviderId | null): string {
   if (provider === 'nvidia') return 'bg-[#84C441]/16 text-[#A8DF6B]';
   if (provider === 'google') return 'bg-[#60A5FA]/18 text-[#93C5FD]';
   return 'bg-[#F2ECE0]/10 text-[#CBD5E1]';
+}
+
+function getHealthBadgeMeta(entry: ProviderHealthEntry | undefined, configured: boolean) {
+  if (!configured || entry?.state === 'unconfigured') {
+    return { label: '未設定', dotClass: 'bg-[#64748B]', textClass: 'text-[#94A3B8]' };
+  }
+  switch (entry?.state) {
+    case 'daily_limit':
+      return { label: '日次上限', dotClass: 'bg-[#F0A868]', textClass: 'text-[#F8D6B4]' };
+    case 'rate_limited':
+      return { label: '制限中', dotClass: 'bg-[#F5D68E]', textClass: 'text-[#F5D68E]' };
+    case 'error':
+      return { label: 'エラー', dotClass: 'bg-[#E06C75]', textClass: 'text-[#F49AA1]' };
+    default:
+      return { label: '稼働OK', dotClass: 'bg-[#4CC38A]', textClass: 'text-[#78E2AE]' };
+  }
+}
+
+function getEventColorClass(level: BatchEventLevel): string {
+  if (level === 'save') return 'text-[#78E2AE]';
+  if (level === 'win') return 'text-[#F5D68E] font-semibold';
+  if (level === 'warn') return 'text-[#F0C58A]';
+  if (level === 'error') return 'text-[#F49AA1]';
+  return 'text-[#CBD5E1]';
 }
 
 function getSlotStatusMeta(status: BatchMatchProgress['status']) {
@@ -128,11 +186,17 @@ export function BatchSimulationModal({
   const [config, setConfig] = useState<BatchSimulationConfig>(() =>
     job ? { ...job.config } : { ...DEFAULT_BATCH_CONFIG }
   );
-  const [view, setView] = useState<'config' | 'progress'>(() => (job ? 'progress' : 'config'));
+  const [view, setView] = useState<'config' | 'progress' | 'history'>(() => (job ? 'progress' : 'config'));
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showFeed, setShowFeed] = useState(true);
+  const [matchFilter, setMatchFilter] = useState<MatchFilterId>('all');
+  const [eventFilter, setEventFilter] = useState<EventFilterId>('all');
+  const [eventMatchFilter, setEventMatchFilter] = useState<number | 'all'>('all');
+  const [expandedMatchIds, setExpandedMatchIds] = useState<Record<string, boolean>>({});
+  const [historyItems, setHistoryItems] = useState<BatchSummaryListItem[]>([]);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const isRunning = job?.status === 'running';
@@ -153,6 +217,29 @@ export function BatchSimulationModal({
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [isRunning]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/simulations/history')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { ok?: boolean; items?: BatchSummaryListItem[] } | null) => {
+        if (cancelled) return;
+        if (data?.ok && Array.isArray(data.items)) {
+          setHistoryItems(data.items);
+        }
+        setHistoryLoaded(true);
+      })
+      .catch(() => {
+        if (!cancelled) setHistoryLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [job?.savedCount, job?.status]);
+
+  const toggleMatchExpanded = (matchId: string) => {
+    setExpandedMatchIds((prev) => ({ ...prev, [matchId]: !prev[matchId] }));
+  };
 
   const dailyLimitedProviders = useMemo(() => {
     if (!providerHealth) return [];
@@ -218,13 +305,69 @@ export function BatchSimulationModal({
   const progressPct = job ? buildBatchProgressPercent(job) : 0;
   const doneCount = job ? job.completedCount + job.failedCount + job.cancelledCount : 0;
   const elapsedMs = job ? Math.max(0, (job.endedAt ?? nowMs) - job.startedAt) : 0;
-  const recentEventsNewest = useMemo(
-    () => (job ? [...job.recentEvents].reverse() : []),
-    [job]
-  );
+  const recentEventsFiltered = useMemo(() => {
+    if (!job) return [];
+    return [...job.recentEvents]
+      .reverse()
+      .filter((ev) => {
+        if (eventMatchFilter !== 'all' && ev.matchIndex !== eventMatchFilter) return false;
+        if (eventFilter === 'save') return ev.level === 'save';
+        if (eventFilter === 'win') return ev.level === 'win';
+        if (eventFilter === 'alert') return ev.level === 'warn' || ev.level === 'error';
+        return true;
+      });
+  }, [job, eventFilter, eventMatchFilter]);
   const runningMatches = useMemo(
     () => (job ? job.matches.filter((m) => m.status === 'running') : []),
     [job]
+  );
+  const filteredMatches = useMemo(() => {
+    if (!job) return [];
+    return job.matches.filter((m) => {
+      if (matchFilter === 'all') return true;
+      if (matchFilter === 'issue') return m.status === 'failed' || m.status === 'cancelled';
+      return m.status === matchFilter;
+    });
+  }, [job, matchFilter]);
+  const issueCount = job ? job.failedCount + job.cancelledCount : 0;
+  const isProviderConfigured = (p: ProviderId) => {
+    if (p === 'cloudflare') return providerStatus.cloudflareConfigured;
+    if (p === 'openrouter') return providerStatus.openrouterConfigured;
+    if (p === 'nvidia') return providerStatus.nvidiaConfigured;
+    return providerStatus.googleConfigured;
+  };
+  const providerHealthStrip = (
+    <section
+      aria-label="AI窓口の稼働状態"
+      className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+    >
+      {ALL_PROVIDER_ORDER.map((p) => {
+        const configured = isProviderConfigured(p);
+        const entry = providerHealth?.[p];
+        const meta = getHealthBadgeMeta(entry, configured);
+        return (
+          <div
+            key={p}
+            className="rounded-lg border border-[#F2ECE0]/10 bg-[#0B0F17] px-3 py-2 flex flex-col gap-0.5 min-w-0"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-[#E7E0D2] truncate">
+                {PROVIDER_META[p].label}
+              </span>
+              <span className={`inline-flex items-center gap-1 text-[10px] font-medium shrink-0 ${meta.textClass}`}>
+                <span className={`w-1.5 h-1.5 rounded-full ${meta.dotClass}`} aria-hidden="true" />
+                {meta.label}
+              </span>
+            </div>
+            <div className="text-[10px] font-mono-tabular text-[#8D9AB2] truncate">
+              {configured
+                ? `本日OK ${entry?.okCountToday ?? 0} · 制限 ${entry?.rateLimitCountToday ?? 0} · ERR ${entry?.errorCountToday ?? 0}`
+                : '環境変数未設定'}
+            </div>
+          </div>
+        );
+      })}
+    </section>
   );
 
   return (
@@ -267,13 +410,13 @@ export function BatchSimulationModal({
             </button>
           </div>
 
-          {job && (
-            <div className="px-4 sm:px-6 pb-2.5 flex items-center justify-between gap-2">
-              <div
-                role="tablist"
-                aria-label="シミュレーション画面切替"
-                className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#0A0E15] border border-[#F2ECE0]/10"
-              >
+          <div className="px-4 sm:px-6 pb-2.5 flex items-center justify-between gap-2 flex-wrap">
+            <div
+              role="tablist"
+              aria-label="シミュレーション画面切替"
+              className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#0A0E15] border border-[#F2ECE0]/10"
+            >
+              {job && (
                 <button
                   type="button"
                   role="tab"
@@ -288,34 +431,50 @@ export function BatchSimulationModal({
                   <Activity className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>進捗モニター</span>
                 </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={view === 'config'}
-                  onClick={() => setView('config')}
-                  className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                    view === 'config'
-                      ? 'bg-[#253042] text-[#F5D68E]'
-                      : 'text-[#A8B4C9] hover:text-[#F6F0E4]'
-                  }`}
-                >
-                  <Cpu className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>条件設定</span>
-                </button>
-              </div>
-
-              <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-[#9AA6BD]">
-                <FileJson className="w-3.5 h-3.5 text-[#78E2AE]" aria-hidden="true" />
-                <span>各対戦完了時に data/matches/ へ個別JSON自動保存</span>
-              </span>
+              )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === 'config'}
+                onClick={() => setView('config')}
+                className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  view === 'config'
+                    ? 'bg-[#253042] text-[#F5D68E]'
+                    : 'text-[#A8B4C9] hover:text-[#F6F0E4]'
+                }`}
+              >
+                <Cpu className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>条件設定</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === 'history'}
+                onClick={() => setView('history')}
+                className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  view === 'history'
+                    ? 'bg-[#253042] text-[#F5D68E]'
+                    : 'text-[#A8B4C9] hover:text-[#F6F0E4]'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>JSON履歴 ({historyItems.length})</span>
+              </button>
             </div>
-          )}
+
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-[#9AA6BD]">
+              <FileJson className="w-3.5 h-3.5 text-[#78E2AE]" aria-hidden="true" />
+              <span>各戦→data/matches/ · 集計→data/simulations/ へJSON保存</span>
+            </span>
+          </div>
         </header>
 
         {/* Scrollable Body */}
         <div className="flex-1 min-h-0 overflow-y-auto log-scroll p-4 sm:p-6">
           {view === 'config' ? (
             <div className="max-w-3xl mx-auto flex flex-col gap-5">
+              {providerHealthStrip}
+
               {/* Daily limit notice */}
               {dailyLimitedProviders.length > 0 && (
                 <div className="rounded-xl border border-[#F0A868]/35 bg-[#2A1D13] px-4 py-3 flex items-start gap-2.5 text-xs text-[#F8D6B4]">
@@ -590,8 +749,200 @@ export function BatchSimulationModal({
                 </div>
               </div>
             </div>
+          ) : view === 'history' ? (
+            <div className="max-w-3xl mx-auto flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#F6F0E4]">保存済みシミュレーションJSON履歴</h3>
+                  <p className="text-[11px] text-[#9AA6BD]">
+                    サーバー上の <span className="font-mono-tabular">data/simulations/</span> に自動保存された各回の集計と対戦JSONをまとめてダウンロードできます。
+                  </p>
+                </div>
+                <a
+                  href="/api/matches/export"
+                  download
+                  className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg text-[11px] font-medium bg-[#1C2436] text-[#78E2AE] hover:bg-[#253046] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>全対局JSON</span>
+                </a>
+              </div>
+
+              {!historyLoaded ? (
+                <div className="rounded-xl border border-[#F2ECE0]/10 bg-[#121824] px-4 py-8 text-center text-xs text-[#9AA6BD]">
+                  履歴を読み込み中…
+                </div>
+              ) : historyItems.length === 0 ? (
+                <div className="rounded-xl border border-[#F2ECE0]/10 bg-[#121824] px-4 py-8 text-center flex flex-col items-center gap-2">
+                  <FileJson className="w-6 h-6 text-[#64748B]" aria-hidden="true" />
+                  <p className="text-xs text-[#CBD5E1]">まだ保存された一括シミュレーション記録がありません。</p>
+                  <button
+                    type="button"
+                    onClick={() => setView('config')}
+                    className="mt-1 px-4 h-9 rounded-lg text-xs font-semibold bg-[#F0C975] text-[#141008]"
+                  >
+                    10戦 · 3並列を設定する
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2.5">
+                  {historyItems.map((item) => {
+                    const durMs = item.endedAt ? Math.max(0, item.endedAt - item.startedAt) : null;
+                    return (
+                      <article
+                        key={item.jobId}
+                        className="rounded-xl border border-[#F2ECE0]/12 bg-[#121824] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex flex-col gap-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-mono-tabular font-bold text-[#F6F0E4]">
+                              {formatDateTimeJp(item.startedAt)}
+                            </span>
+                            <span className="font-mono-tabular text-[#CBD5E1]">
+                              {item.completedCount}/{item.totalMatches}戦 · {item.concurrency}並列
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                item.status === 'completed'
+                                  ? 'bg-[#4CC38A]/16 text-[#78E2AE]'
+                                  : item.status === 'running'
+                                    ? 'bg-[#F0C975]/18 text-[#F5D68E]'
+                                    : item.status === 'failed'
+                                      ? 'bg-[#E06C75]/16 text-[#F49AA1]'
+                                      : 'bg-[#A8B4C9]/14 text-[#CBD5E1]'
+                              }`}
+                            >
+                              {item.status === 'completed'
+                                ? '完了'
+                                : item.status === 'running'
+                                  ? '実行中'
+                                  : item.status === 'failed'
+                                    ? '失敗'
+                                    : '中断'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono-tabular text-[#9AA6BD]">
+                            <span>
+                              村{item.wins.village} · 狼{item.wins.werewolf} · 狐{item.wins.fox}
+                            </span>
+                            <span>JSON保存 {item.savedCount}件</span>
+                            {durMs !== null && <span>所要 {formatDurationCompact(durMs)}</span>}
+                            <span className="truncate text-[#78E2AE]">{item.summaryFileName}</span>
+                          </div>
+                        </div>
+                        <a
+                          href={`/api/simulations/${encodeURIComponent(item.jobId)}/export`}
+                          download
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-lg text-xs font-medium bg-[#4CC38A]/14 text-[#78E2AE] hover:bg-[#4CC38A]/24 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>バンドルJSON</span>
+                        </a>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : view === 'history' ? (
+            <div className="max-w-3xl mx-auto flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#F6F0E4]">保存済みシミュレーションJSON履歴</h3>
+                  <p className="text-[11px] text-[#9AA6BD]">
+                    サーバー上の <span className="font-mono-tabular">data/simulations/</span> に自動保存された各回の集計と対戦JSONをまとめてダウンロードできます。
+                  </p>
+                </div>
+                <a
+                  href="/api/matches/export"
+                  download
+                  className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg text-[11px] font-medium bg-[#1C2436] text-[#78E2AE] hover:bg-[#253046] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>全対局JSON</span>
+                </a>
+              </div>
+
+              {!historyLoaded ? (
+                <div className="rounded-xl border border-[#F2ECE0]/10 bg-[#121824] px-4 py-8 text-center text-xs text-[#9AA6BD]">
+                  履歴を読み込み中…
+                </div>
+              ) : historyItems.length === 0 ? (
+                <div className="rounded-xl border border-[#F2ECE0]/10 bg-[#121824] px-4 py-8 text-center flex flex-col items-center gap-2">
+                  <FileJson className="w-6 h-6 text-[#64748B]" aria-hidden="true" />
+                  <p className="text-xs text-[#CBD5E1]">まだ保存された一括シミュレーション記録がありません。</p>
+                  <button
+                    type="button"
+                    onClick={() => setView('config')}
+                    className="mt-1 px-4 h-9 rounded-lg text-xs font-semibold bg-[#F0C975] text-[#141008]"
+                  >
+                    10戦 · 3並列を設定する
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2.5">
+                  {historyItems.map((item) => {
+                    const durMs = item.endedAt ? Math.max(0, item.endedAt - item.startedAt) : null;
+                    return (
+                      <article
+                        key={item.jobId}
+                        className="rounded-xl border border-[#F2ECE0]/12 bg-[#121824] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex flex-col gap-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-mono-tabular font-bold text-[#F6F0E4]">
+                              {formatDateTimeJp(item.startedAt)}
+                            </span>
+                            <span className="font-mono-tabular text-[#CBD5E1]">
+                              {item.completedCount}/{item.totalMatches}戦 · {item.concurrency}並列
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                item.status === 'completed'
+                                  ? 'bg-[#4CC38A]/16 text-[#78E2AE]'
+                                  : item.status === 'running'
+                                    ? 'bg-[#F0C975]/18 text-[#F5D68E]'
+                                    : item.status === 'failed'
+                                      ? 'bg-[#E06C75]/16 text-[#F49AA1]'
+                                      : 'bg-[#A8B4C9]/14 text-[#CBD5E1]'
+                              }`}
+                            >
+                              {item.status === 'completed'
+                                ? '完了'
+                                : item.status === 'running'
+                                  ? '実行中'
+                                  : item.status === 'failed'
+                                    ? '失敗'
+                                    : '中断'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono-tabular text-[#9AA6BD]">
+                            <span>
+                              村{item.wins.village} · 狼{item.wins.werewolf} · 狐{item.wins.fox}
+                            </span>
+                            <span>JSON保存 {item.savedCount}件</span>
+                            {durMs !== null && <span>所要 {formatDurationCompact(durMs)}</span>}
+                            <span className="truncate text-[#78E2AE]">{item.summaryFileName}</span>
+                          </div>
+                        </div>
+                        <a
+                          href={`/api/simulations/${encodeURIComponent(item.jobId)}/export`}
+                          download
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-lg text-xs font-medium bg-[#4CC38A]/14 text-[#78E2AE] hover:bg-[#4CC38A]/24 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>バンドルJSON</span>
+                        </a>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           ) : job ? (
             <div className="flex flex-col gap-4">
+              {providerHealthStrip}
+              {providerHealthStrip}
               {/* Overall Progress Card */}
               <section className="rounded-xl border border-[#F2ECE0]/12 bg-[#121824] p-4 flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -700,14 +1051,31 @@ export function BatchSimulationModal({
                     </p>
                   </div>
 
-                  <div className="rounded-lg bg-[#0B0F17] border border-[#F2ECE0]/8 px-3 py-2">
-                    <p className="text-[11px] text-[#9AA6BD]">JSON保存済み</p>
-                    <p className="mt-0.5 font-mono-tabular text-xs sm:text-sm font-bold text-[#78E2AE] inline-flex items-center gap-1">
-                      <FileJson className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      {job.savedCount} / {job.config.totalMatches}件
-                    </p>
+                  <div className="rounded-lg bg-[#0B0F17] border border-[#F2ECE0]/8 px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[11px] text-[#9AA6BD]">JSON保存済み</p>
+                      <p className="mt-0.5 font-mono-tabular text-xs sm:text-sm font-bold text-[#78E2AE] inline-flex items-center gap-1">
+                        <FileJson className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        {job.savedCount} / {job.config.totalMatches}件
+                      </p>
+                    </div>
+                    <a
+                      href={`/api/simulations/${encodeURIComponent(job.jobId)}/export`}
+                      download
+                      title="この回の集計と全対戦JSONをまとめて保存"
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-[10px] font-semibold bg-[#4CC38A]/16 text-[#78E2AE] hover:bg-[#4CC38A]/26 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Download className="w-3 h-3" aria-hidden="true" />
+                      <span>一括JSON</span>
+                    </a>
                   </div>
                 </div>
+                {job.summaryFileName && (
+                  <p className="text-[10.5px] font-mono-tabular text-[#8D9AB2] flex items-center gap-1.5 truncate">
+                    <FileJson className="w-3 h-3 text-[#78E2AE] shrink-0" aria-hidden="true" />
+                    <span className="truncate">集計ファイル: data/simulations/{job.summaryFileName}</span>
+                  </p>
+                )}
               </section>
 
               {/* Active lanes highlight when running */}
@@ -725,172 +1093,403 @@ export function BatchSimulationModal({
                           : 'sm:grid-cols-3'
                     }`}
                   >
-                    {runningMatches.map((m) => (
-                      <div
-                        key={m.matchId}
-                        className="rounded-lg bg-[#0C1018] border border-[#F0C975]/25 px-3 py-2 text-xs min-w-0"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono-tabular font-bold text-[#F5D68E]">
-                            レーン{m.slotLane} · #{m.index}
-                          </span>
-                          <span className="text-[11px] text-[#CBD5E1] font-mono-tabular">
-                            {m.day}日目 · {m.phaseLabel}
-                          </span>
+                    {runningMatches.map((m) => {
+                      const lanePct = computeMatchProgressPercent(m);
+                      return (
+                        <div
+                          key={m.matchId}
+                          className="rounded-lg bg-[#0C1018] border border-[#F0C975]/25 px-3 py-2.5 text-xs min-w-0 flex flex-col gap-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono-tabular font-bold text-[#F5D68E]">
+                              レーン{m.slotLane} · #{m.index}
+                            </span>
+                            <span className="text-[11px] text-[#CBD5E1] font-mono-tabular">
+                              {m.day}日目 · {m.phaseLabel} ({lanePct}%)
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-[#182030] overflow-hidden">
+                            <div
+                              className="h-full bg-[#F0C975] transition-all duration-500"
+                              style={{ width: `${lanePct}%` }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[#A8B4C9] font-mono-tabular">
+                            <span>
+                              {m.phase === 'DAY_DISCUSSION' && m.discussionRound
+                                ? `議論${m.discussionRound}/${m.maxDiscussionRounds ?? 2}周 · ${m.speakerCompleted ?? 0}/${m.speakerTotal ?? m.aliveCount}人`
+                                : m.phase === 'DAY_VOTE'
+                                  ? `投票 ${m.speakerCompleted ?? 0}/${m.speakerTotal ?? m.aliveCount}人`
+                                  : `生存 ${m.aliveCount}/${m.totalPlayers}`}
+                            </span>
+                            <span>呼出 {m.turnCalls}</span>
+                          </div>
+                          <p className="text-[#F6F0E4] truncate">
+                            {m.activeActorName
+                              ? `${m.activeActorName}（${m.activeModelLabel ?? ''}）`
+                              : m.villageLabel}
+                          </p>
+                          <p className="text-[11px] text-[#9AA6BD] truncate">{m.lastEvent}</p>
                         </div>
-                        <p className="mt-1 text-[#F6F0E4] truncate">
-                          {m.activeActorName
-                            ? `${m.activeActorName}（${m.activeModelLabel ?? ''}）`
-                            : m.villageLabel}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-[#9AA6BD] truncate">{m.lastEvent}</p>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               )}
 
               {/* Per-Match Detailed Cards */}
-              <section className="flex flex-col gap-2">
-                <h3 className="text-xs font-semibold text-[#E7E0D2]">
-                  各対戦の進捗とJSON記録（{job.matches.length}戦）
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  {job.matches.map((m) => {
-                    const meta = getSlotStatusMeta(m.status);
-                    const durMs =
-                      m.startedAt != null ? Math.max(0, (m.endedAt ?? nowMs) - m.startedAt) : null;
-                    return (
-                      <article
-                        key={m.matchId}
-                        className={`rounded-xl border p-3 flex flex-col gap-2 min-w-0 ${meta.cardBorder}`}
+              <section className="flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-[#E7E0D2]">
+                    各対戦の詳細進捗とJSON記録（{filteredMatches.length} / {job.matches.length}戦）
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-1" role="group" aria-label="対戦ステータス絞り込み">
+                    {(
+                      [
+                        { id: 'all', label: `すべて ${job.matches.length}` },
+                        { id: 'running', label: `実行中 ${job.runningCount}` },
+                        { id: 'completed', label: `完了 ${job.completedCount}` },
+                        { id: 'queued', label: `待機 ${job.queuedCount}` },
+                        { id: 'issue', label: `失敗・中断 ${issueCount}` },
+                      ] as Array<{ id: MatchFilterId; label: string }>
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setMatchFilter(f.id)}
+                        aria-pressed={matchFilter === f.id}
+                        className={`px-2.5 h-7 rounded-full text-[10.5px] font-mono-tabular transition-colors whitespace-nowrap ${
+                          matchFilter === f.id
+                            ? 'bg-[#F0C975]/22 text-[#F5D68E]'
+                            : 'bg-[#121824] text-[#9AA6BD] hover:text-[#F6F0E4]'
+                        }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="font-mono-tabular text-xs font-bold text-[#F6F0E4]">
-                              #{m.index}
-                            </span>
-                            <span className="text-xs text-[#CBD5E1] truncate">
-                              {m.villageLabel}
-                            </span>
-                            {m.slotLane && (
-                              <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-[#F2ECE0]/8 text-[#A8B4C9] shrink-0">
-                                L{m.slotLane}
-                              </span>
-                            )}
-                          </div>
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap shrink-0 ${meta.badgeClass}`}
-                          >
-                            {m.status === 'running' && (
-                              <Loader2 className="w-2.5 h-2.5 animate-spin" aria-hidden="true" />
-                            )}
-                            {meta.label}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#A8B4C9] font-mono-tabular">
-                          <span>
-                            {m.winner
-                              ? `${m.totalDays ?? m.day}日で決着（${getFactionLabel(m.winner)}）`
-                              : `${m.day}日目 · ${m.phaseLabel}`}
-                          </span>
-                          <span>
-                            生存 {m.aliveCount}/{m.totalPlayers}
-                          </span>
-                          <span>
-                            呼出 {m.turnCalls}
-                            {m.skippedTurns > 0 ? ` · スキップ ${m.skippedTurns}` : ''}
-                          </span>
-                          {durMs !== null && <span>{formatDurationCompact(durMs)}</span>}
-                        </div>
-
-                        {m.activeActorName && m.status === 'running' && (
-                          <div className="flex items-center gap-1.5 text-[11px] min-w-0">
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] shrink-0 ${getProviderPillClass(
-                                m.activeProvider
-                              )}`}
-                            >
-                              {m.activeProvider ? PROVIDER_META[m.activeProvider].shortLabel : '--'}
-                            </span>
-                            <span className="text-[#F6F0E4] font-medium shrink-0">
-                              {m.activeActorName}
-                            </span>
-                            <span className="text-[#9AA6BD] truncate">{m.activeModelLabel}</span>
-                          </div>
-                        )}
-
-                        <p className="text-[11px] leading-relaxed text-[#CBD5E1] line-clamp-2 break-words">
-                          {m.lastEvent}
-                        </p>
-
-                        {m.savedFileName && (
-                          <div className="pt-1 border-t border-[#F2ECE0]/8 flex items-center justify-between gap-2">
-                            <span
-                              className="inline-flex items-center gap-1 text-[10px] font-mono-tabular text-[#78E2AE] truncate min-w-0"
-                              title={`data/matches/${m.savedFileName}`}
-                            >
-                              <FileJson className="w-3 h-3 shrink-0" aria-hidden="true" />
-                              <span className="truncate">{m.savedFileName}</span>
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onOpenMatchLog(m.matchId)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#F0C975]/16 text-[#F5D68E] hover:bg-[#F0C975]/26 transition-colors whitespace-nowrap shrink-0 min-h-[32px]"
-                            >
-                              <BookOpen className="w-3 h-3" aria-hidden="true" />
-                              <span>ログ</span>
-                            </button>
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
+                {filteredMatches.length === 0 ? (
+                  <p className="rounded-xl border border-[#F2ECE0]/8 bg-[#121824] px-4 py-5 text-center text-xs text-[#9AA6BD]">
+                    該当する対戦はありません。
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {filteredMatches.map((m) => {
+                      const meta = getSlotStatusMeta(m.status);
+                      const durMs =
+                        m.startedAt != null ? Math.max(0, (m.endedAt ?? nowMs) - m.startedAt) : null;
+                      const matchPct = computeMatchProgressPercent(m);
+                      const phaseStep = computeMatchPhaseStep(m.phase, m.status);
+                      const isExpanded = Boolean(expandedMatchIds[m.matchId]);
+                      return (
+                        <article
+                          key={m.matchId}
+                          className={`rounded-xl border p-3 flex flex-col gap-2 min-w-0 ${meta.cardBorder}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-mono-tabular text-xs font-bold text-[#F6F0E4]">
+                                #{m.index}
+                              </span>
+                              <span className="text-xs text-[#CBD5E1] truncate">
+                                {m.villageLabel}
+                              </span>
+                              {m.slotLane && (
+                                <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-[#F2ECE0]/8 text-[#A8B4C9] shrink-0">
+                                  L{m.slotLane}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap ${meta.badgeClass}`}
+                              >
+                                {m.status === 'running' && (
+                                  <Loader2 className="w-2.5 h-2.5 animate-spin" aria-hidden="true" />
+                                )}
+                                {meta.label}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => toggleMatchExpanded(m.matchId)}
+                                aria-expanded={isExpanded}
+                                aria-label={`#${m.index} の詳細を${isExpanded ? '閉じる' : '表示'}`}
+                                className="inline-flex items-center gap-0.5 px-1.5 h-6 rounded-md text-[10px] text-[#A8B4C9] hover:text-[#F6F0E4] hover:bg-[#F2ECE0]/10 transition-colors"
+                              >
+                                <span>詳細</span>
+                                {isExpanded ? (
+                                  <ChevronUp className="w-3 h-3" aria-hidden="true" />
+                                ) : (
+                                  <ChevronDown className="w-3 h-3" aria-hidden="true" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Per-match mini progress bar */}
+                          <div className="flex items-center gap-2">
+                            <div className="flex-1 h-1.5 rounded-full bg-[#090D14] overflow-hidden">
+                              <div
+                                className={`h-full transition-all duration-500 ${
+                                  m.status === 'completed'
+                                    ? 'bg-[#4CC38A]'
+                                    : m.status === 'failed'
+                                      ? 'bg-[#E06C75]'
+                                      : m.status === 'running'
+                                        ? 'bg-[#F0C975]'
+                                        : 'bg-[#475569]'
+                                }`}
+                                style={{ width: `${matchPct}%` }}
+                              />
+                            </div>
+                            <span className="text-[10px] font-mono-tabular text-[#9AA6BD] shrink-0 w-8 text-right">
+                              {matchPct}%
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#A8B4C9] font-mono-tabular">
+                            <span>
+                              {m.winner
+                                ? `${m.totalDays ?? m.day}日で決着（${getFactionLabel(m.winner)}）`
+                                : `${m.day}日目 · ${m.phaseLabel}`}
+                            </span>
+                            {m.status === 'running' && m.phase === 'DAY_DISCUSSION' && m.discussionRound ? (
+                              <span className="text-[#F5D68E]">
+                                {m.discussionRound}/{m.maxDiscussionRounds ?? 2}周 ({m.speakerCompleted ?? 0}/{m.speakerTotal ?? m.aliveCount}人)
+                              </span>
+                            ) : null}
+                            <span>
+                              生存 {m.aliveCount}/{m.totalPlayers}
+                            </span>
+                            <span>
+                              呼出 {m.turnCalls}
+                              {m.skippedTurns > 0 ? ` · スキップ ${m.skippedTurns}` : ''}
+                            </span>
+                            {durMs !== null && <span>{formatDurationCompact(durMs)}</span>}
+                          </div>
+
+                          {m.activeActorName && m.status === 'running' && (
+                            <div className="flex items-center gap-1.5 text-[11px] min-w-0">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] shrink-0 ${getProviderPillClass(
+                                  m.activeProvider
+                                )}`}
+                              >
+                                {m.activeProvider ? PROVIDER_META[m.activeProvider].shortLabel : '--'}
+                              </span>
+                              <span className="text-[#F6F0E4] font-medium shrink-0">
+                                {m.activeActorName}
+                              </span>
+                              <span className="text-[#9AA6BD] truncate">{m.activeModelLabel}</span>
+                            </div>
+                          )}
+
+                          <p className="text-[11px] leading-relaxed text-[#CBD5E1] line-clamp-2 break-words">
+                            {m.lastEvent}
+                          </p>
+
+                          {/* Expandable fine-grained detail panel */}
+                          {isExpanded && (
+                            <div className="pt-2 mt-0.5 border-t border-[#F2ECE0]/10 flex flex-col gap-2.5 text-[11px]">
+                              {/* Phase Stepper */}
+                              <div className="grid grid-cols-7 gap-1" aria-label="進行フェーズ">
+                                {PHASE_STEP_LABELS.map((lbl, idx) => {
+                                  const active = idx === phaseStep && m.status === 'running';
+                                  const done = idx < phaseStep || m.status === 'completed';
+                                  return (
+                                    <div
+                                      key={lbl}
+                                      className={`rounded py-1 text-center text-[9.5px] font-medium ${
+                                        active
+                                          ? 'bg-[#F0C975]/25 text-[#F5D68E] ring-1 ring-[#F0C975]/50'
+                                          : done
+                                            ? 'bg-[#4CC38A]/18 text-[#78E2AE]'
+                                            : 'bg-[#090D14] text-[#64748B]'
+                                      }`}
+                                    >
+                                      {lbl}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+
+                              {m.winReason && (
+                                <p className="text-[11px] text-[#E7E0D2] bg-[#0B0F17] rounded-lg px-2.5 py-1.5 leading-relaxed">
+                                  決着理由: {m.winReason}
+                                </p>
+                              )}
+                              {m.errorMessage && (
+                                <p className="text-[11px] text-[#F49AA1] bg-[#241217] rounded-lg px-2.5 py-1.5 leading-relaxed">
+                                  エラー詳細: {m.errorMessage}
+                                </p>
+                              )}
+
+                              {/* Per-match mini timeline */}
+                              {m.recentEvents && m.recentEvents.length > 0 && (
+                                <div className="flex flex-col gap-1">
+                                  <span className="text-[10px] font-semibold text-[#9AA6BD]">直近の動き</span>
+                                  <div className="rounded-lg bg-[#0A0E15] border border-[#F2ECE0]/8 divide-y divide-[#F2ECE0]/6">
+                                    {[...m.recentEvents].reverse().map((ev, i) => (
+                                      <div key={`${ev.timestamp}-${i}`} className="px-2.5 py-1.5 flex items-start gap-2 text-[10.5px]">
+                                        <span className="font-mono-tabular text-[#7F8CA3] shrink-0">
+                                          {formatTimeHms(ev.timestamp)}
+                                        </span>
+                                        <span className={getEventColorClass(ev.level)}>{ev.message}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Roster summary */}
+                              {m.playersSummary.length > 0 && (
+                                <div className="flex flex-col gap-1">
+                                  <span className="text-[10px] font-semibold text-[#9AA6BD]">
+                                    参加席・モデル・役職（{m.playersSummary.length}名）
+                                  </span>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                                    {m.playersSummary.map((p) => (
+                                      <div
+                                        key={`${m.matchId}-${p.name}`}
+                                        className={`flex items-center justify-between gap-1.5 rounded px-2 py-1 text-[10px] ${
+                                          p.alive ? 'bg-[#0C111B] text-[#E7E0D2]' : 'bg-[#0A0D14] text-[#7F8CA3] line-through'
+                                        }`}
+                                      >
+                                        <span className="truncate flex items-center gap-1 min-w-0">
+                                          <span className={`px-1 rounded text-[9px] shrink-0 ${getProviderPillClass(p.provider)}`}>
+                                            {PROVIDER_META[p.provider].shortLabel}
+                                          </span>
+                                          <span className="font-medium shrink-0">{p.name}</span>
+                                          <span className="text-[#8D9AB2] truncate">{p.modelLabel}</span>
+                                        </span>
+                                        <span className="shrink-0 text-[#F5D68E]/90 no-underline">{p.role}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {m.savedFileName && (
+                            <div className="pt-1.5 border-t border-[#F2ECE0]/8 flex flex-wrap items-center justify-between gap-2">
+                              <div className="min-w-0 flex flex-col gap-0.5">
+                                <span
+                                  className="inline-flex items-center gap-1 text-[10px] font-mono-tabular text-[#78E2AE] truncate"
+                                  title={`data/matches/${m.savedFileName}`}
+                                >
+                                  <FileJson className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                  <span className="truncate">{m.savedFileName}</span>
+                                </span>
+                                {(m.savedFileSizeBytes != null || m.logCount != null) && (
+                                  <span className="text-[9.5px] font-mono-tabular text-[#8D9AB2]">
+                                    {m.savedFileSizeBytes != null ? formatBytesCompact(m.savedFileSizeBytes) : ''}
+                                    {m.savedFileSizeBytes != null && m.logCount != null ? ' · ' : ''}
+                                    {m.logCount != null ? `${m.logCount}ログ` : ''}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <a
+                                  href={`/api/matches/${encodeURIComponent(m.matchId)}/json`}
+                                  download
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#4CC38A]/14 text-[#78E2AE] hover:bg-[#4CC38A]/24 transition-colors whitespace-nowrap min-h-[32px]"
+                                >
+                                  <Download className="w-3 h-3" aria-hidden="true" />
+                                  <span>JSON</span>
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenMatchLog(m.matchId)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#F0C975]/16 text-[#F5D68E] hover:bg-[#F0C975]/26 transition-colors whitespace-nowrap min-h-[32px]"
+                                >
+                                  <BookOpen className="w-3 h-3" aria-hidden="true" />
+                                  <span>ログ</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
               </section>
 
               {/* Live Event Feed */}
               <section className="rounded-xl border border-[#F2ECE0]/10 bg-[#0A0E15] overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setShowFeed((prev) => !prev)}
-                  className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-[#E7E0D2] hover:bg-[#F2ECE0]/5 transition-colors"
-                  aria-expanded={showFeed}
-                >
-                  <span>リアルタイム進行ログ（直近 {recentEventsNewest.length}件）</span>
-                  {showFeed ? (
-                    <ChevronUp className="w-4 h-4 text-[#9AA6BD]" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-[#9AA6BD]" aria-hidden="true" />
-                  )}
-                </button>
-                {showFeed && (
-                  <div className="max-h-48 overflow-y-auto log-scroll border-t border-[#F2ECE0]/8 divide-y divide-[#F2ECE0]/6">
-                    {recentEventsNewest.length === 0 ? (
-                      <p className="px-4 py-3 text-xs text-[#9AA6BD]">まだイベントはありません。</p>
+                <div className="px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowFeed((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E7E0D2] hover:text-[#F5D68E] transition-colors"
+                    aria-expanded={showFeed}
+                  >
+                    <span>リアルタイム進行ログ（{recentEventsFiltered.length}件）</span>
+                    {showFeed ? (
+                      <ChevronUp className="w-4 h-4 text-[#9AA6BD]" aria-hidden="true" />
                     ) : (
-                      recentEventsNewest.map((ev) => (
+                      <ChevronDown className="w-4 h-4 text-[#9AA6BD]" aria-hidden="true" />
+                    )}
+                  </button>
+                  {showFeed && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { id: 'all', label: 'すべて' },
+                          { id: 'save', label: '保存' },
+                          { id: 'win', label: '決着' },
+                          { id: 'alert', label: '警告/ERR' },
+                        ] as Array<{ id: EventFilterId; label: string }>
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setEventFilter(f.id)}
+                          aria-pressed={eventFilter === f.id}
+                          className={`px-2 h-6 rounded-full text-[10px] transition-colors ${
+                            eventFilter === f.id
+                              ? 'bg-[#253042] text-[#F5D68E]'
+                              : 'text-[#9AA6BD] hover:text-[#F6F0E4]'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                      <select
+                        aria-label="進行ログの対戦絞り込み"
+                        value={eventMatchFilter === 'all' ? 'all' : String(eventMatchFilter)}
+                        onChange={(e) =>
+                          setEventMatchFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
+                        }
+                        className="h-6 rounded-md bg-[#121824] border border-[#F2ECE0]/12 px-2 text-[10px] text-[#E7E0D2] focus:outline-none"
+                      >
+                        <option value="all">全対戦</option>
+                        {job.matches.map((m) => (
+                          <option key={m.matchId} value={m.index}>
+                            #{m.index}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+                {showFeed && (
+                  <div className="max-h-56 overflow-y-auto log-scroll border-t border-[#F2ECE0]/8 divide-y divide-[#F2ECE0]/6">
+                    {recentEventsFiltered.length === 0 ? (
+                      <p className="px-4 py-3 text-xs text-[#9AA6BD]">該当するイベントはありません。</p>
+                    ) : (
+                      recentEventsFiltered.map((ev) => (
                         <div
                           key={ev.id}
                           className="px-3 sm:px-4 py-2 flex items-start gap-2 text-[11px] leading-relaxed"
                         >
                           <span className="font-mono-tabular text-[#7F8CA3] shrink-0">
-                            {formatTimeHm(ev.timestamp)}
+                            {formatTimeHms(ev.timestamp)}
                           </span>
-                          <span
-                            className={
-                              ev.level === 'save'
-                                ? 'text-[#78E2AE]'
-                                : ev.level === 'win'
-                                  ? 'text-[#F5D68E] font-semibold'
-                                  : ev.level === 'warn'
-                                    ? 'text-[#F0C58A]'
-                                    : ev.level === 'error'
-                                      ? 'text-[#F49AA1]'
-                                      : 'text-[#CBD5E1]'
-                            }
-                          >
+                          <span className={getEventColorClass(ev.level)}>
                             {ev.message}
                           </span>
                         </div>
@@ -930,12 +1529,46 @@ export function BatchSimulationModal({
                 </span>
               </button>
             </>
+          ) : view === 'history' ? (
+            <>
+              <p className="hidden sm:block text-[11px] text-[#9AA6BD]">
+                すべての対局・集計はJSONファイルとしてサーバーに永続保存されます。
+              </p>
+              <div className="w-full sm:w-auto flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setView('config')}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 h-11 sm:h-10 rounded-xl text-xs font-semibold bg-[#F0C975] text-[#141008] hover:brightness-105 transition-all whitespace-nowrap"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                  <span>新規実行を設定</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 h-11 sm:h-10 rounded-xl text-xs font-medium bg-[#1C2436] text-[#E7E0D2] hover:bg-[#253046] transition-colors whitespace-nowrap"
+                >
+                  閉じる
+                </button>
+              </div>
+            </>
           ) : (
             <>
               <p className="hidden sm:block text-[11px] text-[#9AA6BD]">
-                この画面を閉じてもサーバー上でシミュレーションは継続します。
+                この画面を閉じてもサーバー上でシミュレーションは継続し、JSON保存されます。
               </p>
               <div className="w-full sm:w-auto flex items-center justify-end gap-2">
+                {job && (
+                  <a
+                    href={`/api/simulations/${encodeURIComponent(job.jobId)}/export`}
+                    download
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 h-11 sm:h-10 rounded-xl text-xs font-medium border border-[#4CC38A]/35 bg-[#4CC38A]/12 text-[#78E2AE] hover:bg-[#4CC38A]/22 transition-colors whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">この回をJSON保存</span>
+                    <span className="sm:hidden">JSON</span>
+                  </a>
+                )}
                 {isRunning ? (
                   <button
                     type="button"

@@ -1,4 +1,4 @@
-import type { BatchJobSnapshot, BatchSimulationConfig, BatchVillageChoice } from './batchTypes';
+import type { BatchJobSnapshot, BatchSimulationConfig, BatchVillageChoice } from './batchTypes.ts';
 import {
   CURATED_CLOUDFLARE_MODELS,
   CURATED_GOOGLE_MODELS,
@@ -6,7 +6,7 @@ import {
   CURATED_OPENROUTER_MODELS,
   VILLAGE_PRESETS,
   getModelFamily,
-} from './models';
+} from './models.ts';
 import type {
   MatchMode,
   ModelFamilyId,
@@ -16,8 +16,8 @@ import type {
   ProviderStatus,
   SeatConfig,
   VillagePresetId,
-} from './types';
-import { SEAT_PERSONAS } from './models';
+} from './types.ts';
+import { SEAT_PERSONAS } from './models.ts';
 
 export const BATCH_MIX_PRESETS: VillagePresetId[] = [
   'standard6',
@@ -290,4 +290,80 @@ export function buildBatchProgressPercent(snapshot: Pick<BatchJobSnapshot, 'conf
   const total = Math.max(1, snapshot.config.totalMatches);
   const done = snapshot.completedCount + snapshot.failedCount + snapshot.cancelledCount;
   return Math.max(0, Math.min(100, Math.round((done / total) * 100)));
+}
+
+export function formatBytesCompact(bytes: number | null | undefined): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '--';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function computeMatchPhaseStep(phase: string, status: string): number {
+  if (status === 'completed' || phase === 'GAME_OVER') return 6;
+  if (status === 'queued') return 0;
+  switch (phase) {
+    case 'ROLE_REVEAL':
+      return 0;
+    case 'DAY_MORNING':
+    case 'DAY_DISCUSSION':
+      return 1;
+    case 'DAY_VOTE':
+      return 2;
+    case 'DAY_EXILE':
+      return 3;
+    case 'NIGHT_SEER':
+    case 'NIGHT_KNIGHT':
+    case 'NIGHT_WEREWOLF':
+      return 4;
+    case 'NIGHT_RESOLVE':
+      return 5;
+    default:
+      return 1;
+  }
+}
+
+export function computeMatchProgressPercent(match: {
+  status: string;
+  phase: string;
+  aliveCount: number;
+  totalPlayers: number;
+  speakerCompleted?: number;
+  speakerTotal?: number;
+  discussionRound?: number;
+  maxDiscussionRounds?: number;
+}): number {
+  if (match.status === 'completed') return 100;
+  if (match.status === 'queued') return 0;
+  if (match.status === 'failed' || match.status === 'cancelled') {
+    const elimRatio =
+      match.totalPlayers > 0
+        ? Math.max(0, Math.min(1, (match.totalPlayers - match.aliveCount) / Math.max(1, match.totalPlayers - 2)))
+        : 0;
+    return Math.round(Math.min(92, 12 + elimRatio * 75));
+  }
+
+  const total = Math.max(1, match.totalPlayers);
+  const eliminated = Math.max(0, total - match.aliveCount);
+  const elimTarget = Math.max(1, total - 3);
+  const macro = Math.min(0.82, (eliminated / elimTarget) * 0.78);
+
+  let micro = 0;
+  if (match.phase === 'DAY_DISCUSSION') {
+    const maxR = Math.max(1, match.maxDiscussionRounds ?? 2);
+    const curR = Math.max(1, Math.min(maxR, match.discussionRound ?? 1));
+    const spTotal = Math.max(1, match.speakerTotal ?? match.aliveCount);
+    const spDone = Math.max(0, Math.min(spTotal, match.speakerCompleted ?? 0));
+    micro = (((curR - 1) + spDone / spTotal) / maxR) * 0.1;
+  } else if (match.phase === 'DAY_VOTE') {
+    micro = 0.11;
+  } else if (match.phase === 'DAY_EXILE') {
+    micro = 0.13;
+  } else if (match.phase === 'NIGHT_SEER' || match.phase === 'NIGHT_KNIGHT' || match.phase === 'NIGHT_WEREWOLF') {
+    micro = 0.15;
+  } else if (match.phase === 'NIGHT_RESOLVE') {
+    micro = 0.17;
+  }
+
+  return Math.max(4, Math.min(96, Math.round((macro + micro) * 100)));
 }

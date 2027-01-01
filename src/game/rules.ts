@@ -1,4 +1,4 @@
-import { PROVIDER_META, ROLE_DECK_6, ROLE_META, summarizeRoleDeck } from './models';
+import { PROVIDER_META, ROLE_DECK_6, ROLE_META, summarizeRoleDeck } from './models.ts';
 import type {
   AiTurnParsed,
   FactionId,
@@ -14,7 +14,7 @@ import type {
   SeerCheckRecord,
   VillagePresetId,
   VoteRecord,
-} from './types';
+} from './types.ts';
 
 export function shuffleWithRng<T>(items: T[], rng: () => number = Math.random): T[] {
   const copy = [...items];

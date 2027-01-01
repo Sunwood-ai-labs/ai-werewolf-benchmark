@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
-import { BatchSimulationManager } from './server/batchRunner';
-import { validateBatchConfig } from './src/game/batchHelpers';
+import { BatchSimulationManager } from './server/batchRunner.ts';
+import { validateBatchConfig } from './src/game/batchHelpers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1057,7 +1057,10 @@ async function callNvidiaNim(
 const MATCHES_DATA_DIR = path.resolve(__dirname, 'data');
 const LEGACY_MATCHES_FILE_PATH = path.resolve(MATCHES_DATA_DIR, 'matches.json');
 const MATCHES_DIR = path.resolve(MATCHES_DATA_DIR, 'matches');
+const SIMULATIONS_DIR = path.resolve(MATCHES_DATA_DIR, 'simulations');
+const LATEST_SIMULATION_PATH = path.resolve(SIMULATIONS_DIR, 'latest.json');
 const MAX_SERVER_MATCHES = 500;
+const MAX_SERVER_LOGS = 800;
 const ALLOWED_MODES = new Set([
   'all_versus',
   'tri_versus',
@@ -1201,6 +1204,90 @@ function clearAllServerMatchFiles(): void {
   }
 }
 
+function getSafeJobId(rawId: unknown): string | null {
+  if (typeof rawId !== 'string') return null;
+  if (!/^sim-[a-zA-Z0-9_-]{1,64}$/.test(rawId)) return null;
+  return rawId;
+}
+
+function writeBatchSummaryFile(snapshot: { jobId: string } & Record<string, unknown>): string {
+  const safeId = getSafeJobId(snapshot.jobId);
+  if (!safeId) throw new Error('Invalid simulation job id.');
+  fs.mkdirSync(SIMULATIONS_DIR, { recursive: true });
+  const target = path.resolve(SIMULATIONS_DIR, `${safeId}.json`);
+  if (!target.startsWith(SIMULATIONS_DIR + path.sep)) {
+    throw new Error('Invalid simulation storage path.');
+  }
+  const serialized = `${JSON.stringify(snapshot, null, 2)}\n`;
+  const tmpTarget = `${target}.tmp`;
+  fs.writeFileSync(tmpTarget, serialized, 'utf-8');
+  fs.renameSync(tmpTarget, target);
+
+  const tmpLatest = `${LATEST_SIMULATION_PATH}.tmp`;
+  fs.writeFileSync(tmpLatest, serialized, 'utf-8');
+  fs.renameSync(tmpLatest, LATEST_SIMULATION_PATH);
+  return target;
+}
+
+function loadLatestBatchSummary(): Record<string, unknown> | null {
+  if (!fs.existsSync(LATEST_SIMULATION_PATH)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(LATEST_SIMULATION_PATH, 'utf-8'));
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadBatchSummaryById(jobId: string): Record<string, unknown> | null {
+  const safeId = getSafeJobId(jobId);
+  if (!safeId) return null;
+  const target = path.resolve(SIMULATIONS_DIR, `${safeId}.json`);
+  if (!target.startsWith(SIMULATIONS_DIR + path.sep) || !fs.existsSync(target)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(target, 'utf-8'));
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function listBatchSummaries(): Array<Record<string, unknown>> {
+  if (!fs.existsSync(SIMULATIONS_DIR)) return [];
+  const items: Array<Record<string, unknown>> = [];
+  for (const name of fs.readdirSync(SIMULATIONS_DIR)) {
+    if (!name.endsWith('.json') || name === 'latest.json') continue;
+    const fullPath = path.resolve(SIMULATIONS_DIR, name);
+    if (!fullPath.startsWith(SIMULATIONS_DIR + path.sep)) continue;
+    try {
+      const raw = JSON.parse(fs.readFileSync(fullPath, 'utf-8')) as Record<string, unknown>;
+      const config = (raw.config ?? {}) as Record<string, unknown>;
+      const wins = (raw.wins ?? {}) as Record<string, unknown>;
+      items.push({
+        jobId: String(raw.jobId ?? ''),
+        status: String(raw.status ?? 'completed'),
+        startedAt: Number(raw.startedAt ?? 0),
+        endedAt: typeof raw.endedAt === 'number' ? raw.endedAt : null,
+        totalMatches: Number(config.totalMatches ?? 0),
+        concurrency: Number(config.concurrency ?? 1),
+        completedCount: Number(raw.completedCount ?? 0),
+        failedCount: Number(raw.failedCount ?? 0),
+        cancelledCount: Number(raw.cancelledCount ?? 0),
+        savedCount: Number(raw.savedCount ?? 0),
+        wins: {
+          village: Number(wins.village ?? 0),
+          werewolf: Number(wins.werewolf ?? 0),
+          fox: Number(wins.fox ?? 0),
+        },
+        summaryFileName: name,
+      });
+    } catch {
+      // Skip unreadable summary file
+    }
+  }
+  return items.sort((a, b) => Number(b.startedAt ?? 0) - Number(a.startedAt ?? 0)).slice(0, 30);
+}
+
 function validateMatchEntry(raw: unknown): Record<string, unknown> | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -1247,7 +1334,7 @@ function validateMatchEntry(raw: unknown): Record<string, unknown> | null {
     });
   }
 
-  if (!Array.isArray(obj.logs) || obj.logs.length > 320) return null;
+  if (!Array.isArray(obj.logs) || obj.logs.length > MAX_SERVER_LOGS) return null;
   const sanitizedLogs = [];
   for (const lRaw of obj.logs) {
     if (!lRaw || typeof lRaw !== 'object') return null;
@@ -1504,12 +1591,33 @@ async function startServer() {
     });
   });
 
+  app.get('/api/matches/:id/json', (req, res) => {
+    const safeId = getSafeMatchId(req.params.id);
+    if (!safeId) {
+      res.status(400).json({ ok: false, message: '不正な対局IDです。' });
+      return;
+    }
+    const all = loadServerMatches();
+    const target = all.find((entry) => entry.id === safeId);
+    if (!target) {
+      res.status(404).json({ ok: false, message: '指定された対局JSONが見つかりません。' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="gekka-jinro-${safeId}.json"`);
+    res.send(`${JSON.stringify(target, null, 2)}\n`);
+  });
+
   app.delete('/api/matches', (_req, res) => {
     clearAllServerMatchFiles();
     res.json({ ok: true, total: 0 });
   });
 
   const batchManager = new BatchSimulationManager();
+  const latestSavedJob = loadLatestBatchSummary();
+  if (latestSavedJob) {
+    batchManager.restoreSnapshot(latestSavedJob as unknown as Parameters<BatchSimulationManager['restoreSnapshot']>[0]);
+  }
 
   app.get('/api/simulations/current', (_req, res) => {
     res.json({
@@ -1517,6 +1625,43 @@ async function startServer() {
       job: batchManager.getSnapshot(),
       health: getProviderHealthSnapshot(),
     });
+  });
+
+  app.get('/api/simulations/history', (_req, res) => {
+    res.json({
+      ok: true,
+      items: listBatchSummaries(),
+    });
+  });
+
+  app.get('/api/simulations/:jobId/export', (req, res) => {
+    const safeJobId = getSafeJobId(req.params.jobId);
+    if (!safeJobId) {
+      res.status(400).json({ ok: false, message: '不正なシミュレーションIDです。' });
+      return;
+    }
+    const current = batchManager.getSnapshot();
+    const summary =
+      (current && current.jobId === safeJobId ? (current as unknown as Record<string, unknown>) : null) ??
+      loadBatchSummaryById(safeJobId);
+    if (!summary) {
+      res.status(404).json({ ok: false, message: '指定されたシミュレーション記録が見つかりません。' });
+      return;
+    }
+    const allMatches = loadServerMatches();
+    const matches = allMatches.filter((m) => typeof m.id === 'string' && m.id.startsWith(`${safeJobId}-`));
+    const payload = {
+      format: 'gekka-jinro-simulation-bundle',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      jobId: safeJobId,
+      summary,
+      count: matches.length,
+      matches,
+    };
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="gekka-jinro-${safeJobId}.json"`);
+    res.send(`${JSON.stringify(payload, null, 2)}\n`);
   });
 
   app.post('/api/simulations/start', async (req, res) => {
@@ -1536,12 +1681,25 @@ async function startServer() {
           google: CURATED_GOOGLE_MODELS,
         };
       },
+      saveBatchSummary: (snapshot) =>
+        writeBatchSummaryFile(snapshot as unknown as { jobId: string } & Record<string, unknown>),
       saveMatchFile: (entry) => {
         const validated = validateMatchEntry(entry);
         if (!validated) {
           throw new Error('保存データの形式検証に失敗しました。');
         }
-        return writeSingleMatchFile(validated);
+        const filePath = writeSingleMatchFile(validated);
+        let sizeBytes: number | undefined;
+        try {
+          sizeBytes = fs.statSync(filePath).size;
+        } catch {
+          sizeBytes = undefined;
+        }
+        return {
+          filePath,
+          sizeBytes,
+          logCount: Array.isArray(validated.logs) ? validated.logs.length : entry.logs.length,
+        };
       },
       callTurn: async ({ provider, modelId, systemPrompt, userPrompt, validTargetIds, requiresTarget }) => {
         try {

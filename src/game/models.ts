@@ -7,7 +7,7 @@ import type {
   RoleId,
   SeatConfig,
   VillagePresetId,
-} from './types';
+} from './types.ts';
 
 export const MODEL_FAMILY_META: Record<
   ModelFamilyId,

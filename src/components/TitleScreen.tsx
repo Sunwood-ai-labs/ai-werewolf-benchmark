@@ -374,6 +374,52 @@ export function TitleScreen({
               )}
             </div>
 
+            <div className="flex flex-wrap items-center gap-2 -mt-2">
+              <button
+                type="button"
+                onClick={onOpenSimulation}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium transition-colors backdrop-blur-md min-h-[40px] sm:min-h-[34px] ${
+                  activeSimProgress?.running
+                    ? 'bg-[#F0C975]/20 border border-[#F0C975]/50 text-[#F5D68E]'
+                    : 'bg-[#0C1019]/68 text-[#E8D5A8] hover:bg-[#192030]/85 hover:text-[#FFE7B0]'
+                }`}
+              >
+                {activeSimProgress?.running ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                ) : (
+                  <Layers className="w-3.5 h-3.5 text-[#F0C975] shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {activeSimProgress?.running
+                    ? `一括模擬戦 実行中（${activeSimProgress.done}/${activeSimProgress.total}戦）— 進捗を見る`
+                    : '一括並列シミュレーション（10戦 · 3並列 / JSON自動記録）'}
+                </span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 -mt-2">
+              <button
+                type="button"
+                onClick={onOpenSimulation}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium transition-colors backdrop-blur-md min-h-[40px] sm:min-h-[34px] ${
+                  activeSimProgress?.running
+                    ? 'bg-[#F0C975]/20 border border-[#F0C975]/50 text-[#F5D68E]'
+                    : 'bg-[#0C1019]/68 text-[#E8D5A8] hover:bg-[#192030]/85 hover:text-[#FFE7B0]'
+                }`}
+              >
+                {activeSimProgress?.running ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                ) : (
+                  <Layers className="w-3.5 h-3.5 text-[#F0C975] shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {activeSimProgress?.running
+                    ? `一括模擬戦 実行中（${activeSimProgress.done}/${activeSimProgress.total}戦）— 進捗を見る`
+                    : '一括並列シミュレーション（10戦 · 3並列 / JSON自動記録）'}
+                </span>
+              </button>
+            </div>
+
             {liveBlockedReason && (
               <div
                 role="status"

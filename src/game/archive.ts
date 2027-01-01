@@ -1,4 +1,4 @@
-import type { GameState, MatchArchiveEntry } from './types';
+import type { GameState, MatchArchiveEntry } from './types.ts';
 
 const ARCHIVE_KEY = 'moon_werewolf_match_archive_v1';
 const MAX_LOCAL_ENTRIES = 60;
