@@ -185,11 +185,47 @@ export function resolveAvailableProviders(
   return { providers: [], skippedDailyLimited, usedFallback: false };
 }
 
+export function makeModelCountKey(provider: ProviderId, modelId: string): string {
+  return `${provider}::${modelId}`;
+}
+
+export function countModelAppearances(
+  matches: ReadonlyArray<{
+    source?: string;
+    players?: ReadonlyArray<{ provider?: string; modelId?: string }>;
+  }>
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const match of matches) {
+    if (match.source === 'replay') continue;
+    for (const p of match.players ?? []) {
+      if (
+        (p.provider === 'cloudflare' ||
+          p.provider === 'openrouter' ||
+          p.provider === 'nvidia' ||
+          p.provider === 'google') &&
+        typeof p.modelId === 'string' &&
+        p.modelId.length > 0
+      ) {
+        const key = makeModelCountKey(p.provider, p.modelId);
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+    }
+  }
+  return counts;
+}
+
+export interface BuildBatchSeatsOptions {
+  modelCounts?: Record<string, number>;
+  reserveCounts?: Record<string, number>;
+}
+
 export function buildBatchSeats(
   providers: ProviderId[],
   seatCount: number,
   poolsInput: Partial<Record<ProviderId, ModelOption[]>>,
-  matchSeedOffset: number
+  matchSeedOffset: number,
+  options?: BuildBatchSeatsOptions
 ): SeatConfig[] {
   const safeCount = Math.max(6, Math.min(SEAT_PERSONAS.length, Math.round(seatCount)));
   const pools: Record<ProviderId, ModelOption[]> = {
@@ -215,7 +251,103 @@ export function buildBatchSeats(
     throw new Error('利用可能なAI窓口がありません。');
   }
 
-  // Rotate starting provider & model offset per match for fairer multi-match comparison
+  const modelCounts = options?.modelCounts;
+  const reserveCounts = options?.reserveCounts;
+
+  if (modelCounts) {
+    const candidates: Array<{
+      provider: ProviderId;
+      model: ModelOption;
+      key: string;
+      family: ModelFamilyId;
+      orderIdx: number;
+    }> = [];
+    const seenKeys = new Set<string>();
+    let orderIdx = 0;
+
+    for (const provider of providers) {
+      for (const model of pools[provider]) {
+        const key = makeModelCountKey(provider, model.id);
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        candidates.push({
+          provider,
+          model,
+          key,
+          family: getModelFamily(model.id, model.label),
+          orderIdx: orderIdx++,
+        });
+      }
+    }
+
+    const usedProviderCount: Record<ProviderId, number> = {
+      cloudflare: 0,
+      openrouter: 0,
+      nvidia: 0,
+      google: 0,
+    };
+    const usedModelIds = new Set<string>();
+    const usedFamilies = new Set<ModelFamilyId>();
+    const totalCandidates = Math.max(1, candidates.length);
+    const localPickCount: Record<string, number> = {};
+
+    return SEAT_PERSONAS.slice(0, safeCount).map((persona, seatIndex) => {
+      const getEffectiveCount = (key: string) =>
+        (modelCounts[key] ?? 0) + (localPickCount[key] ?? 0);
+
+      const chooseFrom = (poolList: typeof candidates) => {
+        let best = poolList[0];
+        for (let i = 1; i < poolList.length; i += 1) {
+          const cur = poolList[i];
+          const bestProv = usedProviderCount[best.provider];
+          const curProv = usedProviderCount[cur.provider];
+          if (curProv !== bestProv) {
+            if (curProv < bestProv) best = cur;
+            continue;
+          }
+          const bestCount = getEffectiveCount(best.key);
+          const curCount = getEffectiveCount(cur.key);
+          if (curCount !== bestCount) {
+            if (curCount < bestCount) best = cur;
+            continue;
+          }
+          const bestFamUsed = usedFamilies.has(best.family) ? 1 : 0;
+          const curFamUsed = usedFamilies.has(cur.family) ? 1 : 0;
+          if (curFamUsed !== bestFamUsed) {
+            if (curFamUsed < bestFamUsed) best = cur;
+            continue;
+          }
+          const bestRot = (best.orderIdx + matchSeedOffset) % totalCandidates;
+          const curRot = (cur.orderIdx + matchSeedOffset) % totalCandidates;
+          if (curRot < bestRot) best = cur;
+        }
+        return best;
+      };
+
+      const unusedModels = candidates.filter((c) => !usedModelIds.has(c.model.id));
+      const picked =
+        unusedModels.length > 0 ? chooseFrom(unusedModels) : chooseFrom(candidates);
+
+      usedModelIds.add(picked.model.id);
+      usedFamilies.add(picked.family);
+      usedProviderCount[picked.provider] += 1;
+      localPickCount[picked.key] = (localPickCount[picked.key] ?? 0) + 1;
+      if (reserveCounts) {
+        reserveCounts[picked.key] = (reserveCounts[picked.key] ?? 0) + 1;
+      }
+
+      return {
+        seatIndex,
+        name: persona.name,
+        monogram: persona.monogram,
+        provider: picked.provider,
+        modelId: picked.model.id,
+        modelLabel: picked.model.label,
+      };
+    });
+  }
+
+  // Rotate starting provider & model offset per match when no play-count map is supplied
   const rotatedProviders = providers.map(
     (_, idx) => providers[(idx + matchSeedOffset) % providers.length]
   );
@@ -328,7 +460,7 @@ export function buildBatchProgressPercent(
   if (Array.isArray(snapshot.matches) && snapshot.matches.length > 0) {
     let sumPct = 0;
     for (const m of snapshot.matches) {
-      if (m.status === 'completed' || m.status === 'failed' || m.status === 'cancelled') {
+      if (m.status === 'completed' || m.status === 'failed') {
         sumPct += 100;
       } else {
         sumPct += computeMatchProgressPercent(m);
@@ -336,7 +468,7 @@ export function buildBatchProgressPercent(
     }
     return Math.max(0, Math.min(100, Math.round(sumPct / total)));
   }
-  const done = snapshot.completedCount + snapshot.failedCount + snapshot.cancelledCount;
+  const done = snapshot.completedCount + snapshot.failedCount;
   return Math.max(0, Math.min(100, Math.round((done / total) * 100)));
 }
 

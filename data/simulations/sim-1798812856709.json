@@ -1,0 +1,431 @@
+{
+  "jobId": "sim-1798812856709",
+  "status": "running",
+  "config": {
+    "totalMatches": 5,
+    "concurrency": 2,
+    "villagePreset": "standard6",
+    "matchMode": "all_versus",
+    "maxDiscussionRounds": 2,
+    "discussionTimeLimitSec": 180,
+    "avoidDailyLimited": true,
+    "autoSkipOnError": true
+  },
+  "startedAt": 1798812856709,
+  "endedAt": null,
+  "completedCount": 0,
+  "failedCount": 0,
+  "cancelledCount": 0,
+  "runningCount": 2,
+  "queuedCount": 3,
+  "totalCalls": 35,
+  "totalSkips": 19,
+  "totalErrors": 19,
+  "savedCount": 0,
+  "summaryFileName": "sim-1798812856709.json",
+  "wins": {
+    "village": 0,
+    "werewolf": 0,
+    "fox": 0
+  },
+  "etaMs": 4907909,
+  "matches": [
+    {
+      "index": 1,
+      "matchId": "sim-1798812856709-1",
+      "slotLane": 1,
+      "villagePreset": "standard6",
+      "villageLabel": "6人・基本",
+      "status": "running",
+      "day": 1,
+      "phase": "DAY_VOTE",
+      "phaseLabel": "昼・投票",
+      "discussionRound": 2,
+      "maxDiscussionRounds": 2,
+      "speakerCompleted": 4,
+      "speakerTotal": 6,
+      "aliveCount": 6,
+      "totalPlayers": 6,
+      "activeActorName": "ハルト",
+      "activeModelLabel": "NVIDIA: Nemotron 3.5 Lightning",
+      "activeProvider": "openrouter",
+      "lastEvent": "1日目 投票: ハルトが投票中",
+      "recentEvents": [
+        {
+          "timestamp": 1798813051701,
+          "level": "info",
+          "message": "アオイ: 投票棄権"
+        },
+        {
+          "timestamp": 1798813051701,
+          "level": "info",
+          "message": "1日目 投票: カイトが投票中"
+        },
+        {
+          "timestamp": 1798813071703,
+          "level": "info",
+          "message": "カイト: 投票棄権"
+        },
+        {
+          "timestamp": 1798813071703,
+          "level": "info",
+          "message": "1日目 投票: レンが投票中"
+        },
+        {
+          "timestamp": 1798813093705,
+          "level": "info",
+          "message": "レン: 投票棄権"
+        },
+        {
+          "timestamp": 1798813093705,
+          "level": "info",
+          "message": "1日目 投票: ユキが投票中"
+        },
+        {
+          "timestamp": 1798813096965,
+          "level": "info",
+          "message": "ユキ → レン に投票"
+        },
+        {
+          "timestamp": 1798813096965,
+          "level": "info",
+          "message": "1日目 投票: ハルトが投票中"
+        }
+      ],
+      "turnCalls": 17,
+      "skippedTurns": 9,
+      "errorCount": 9,
+      "totalDays": null,
+      "winner": null,
+      "winReason": null,
+      "savedFileName": null,
+      "savedFileSizeBytes": null,
+      "logCount": null,
+      "startedAt": 1798812856785,
+      "endedAt": null,
+      "errorMessage": null,
+      "playersSummary": [
+        {
+          "name": "アオイ",
+          "provider": "openrouter",
+          "modelLabel": "Z.ai: GLM 5.3",
+          "role": "村人",
+          "alive": true
+        },
+        {
+          "name": "カイト",
+          "provider": "nvidia",
+          "modelLabel": "Nemotron 3.5 Lightning 30B",
+          "role": "騎士",
+          "alive": true
+        },
+        {
+          "name": "レン",
+          "provider": "google",
+          "modelLabel": "Gemma 4 26B A4B",
+          "role": "村人",
+          "alive": true
+        },
+        {
+          "name": "ユキ",
+          "provider": "cloudflare",
+          "modelLabel": "Llama 3.3 70B Fast",
+          "role": "狂人",
+          "alive": true
+        },
+        {
+          "name": "ハルト",
+          "provider": "openrouter",
+          "modelLabel": "NVIDIA: Nemotron 3.5 Lightning",
+          "role": "人狼",
+          "alive": true
+        },
+        {
+          "name": "ミオ",
+          "provider": "nvidia",
+          "modelLabel": "Nemotron 3 Nano Omni",
+          "role": "占い師",
+          "alive": true
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "matchId": "sim-1798812856709-2",
+      "slotLane": 2,
+      "villagePreset": "standard6",
+      "villageLabel": "6人・基本",
+      "status": "running",
+      "day": 1,
+      "phase": "DAY_EXILE",
+      "phaseLabel": "追放結果",
+      "discussionRound": 2,
+      "maxDiscussionRounds": 2,
+      "speakerCompleted": 5,
+      "speakerTotal": 6,
+      "aliveCount": 6,
+      "totalPlayers": 6,
+      "activeActorName": "ミオ",
+      "activeModelLabel": "Nemotron 3 Nano Omni",
+      "activeProvider": "nvidia",
+      "lastEvent": "ミオ → アオイ に投票",
+      "recentEvents": [
+        {
+          "timestamp": 1798813065637,
+          "level": "info",
+          "message": "1日目 投票: レンが投票中"
+        },
+        {
+          "timestamp": 1798813087639,
+          "level": "info",
+          "message": "レン: 投票棄権"
+        },
+        {
+          "timestamp": 1798813087639,
+          "level": "info",
+          "message": "1日目 投票: ユキが投票中"
+        },
+        {
+          "timestamp": 1798813089048,
+          "level": "info",
+          "message": "ユキ → アオイ に投票"
+        },
+        {
+          "timestamp": 1798813089048,
+          "level": "info",
+          "message": "1日目 投票: ハルトが投票中"
+        },
+        {
+          "timestamp": 1798813100851,
+          "level": "info",
+          "message": "ハルト: 投票棄権"
+        },
+        {
+          "timestamp": 1798813100851,
+          "level": "info",
+          "message": "1日目 投票: ミオが投票中"
+        },
+        {
+          "timestamp": 1798813115020,
+          "level": "info",
+          "message": "ミオ → アオイ に投票"
+        }
+      ],
+      "turnCalls": 18,
+      "skippedTurns": 10,
+      "errorCount": 10,
+      "totalDays": null,
+      "winner": null,
+      "winReason": null,
+      "savedFileName": null,
+      "savedFileSizeBytes": null,
+      "logCount": null,
+      "startedAt": 1798812856793,
+      "endedAt": null,
+      "errorMessage": null,
+      "playersSummary": [
+        {
+          "name": "アオイ",
+          "provider": "openrouter",
+          "modelLabel": "NVIDIA: Nemotron 3 Nano Omni",
+          "role": "村人",
+          "alive": true
+        },
+        {
+          "name": "カイト",
+          "provider": "nvidia",
+          "modelLabel": "Nemotron 3.5 Lightning 30B",
+          "role": "騎士",
+          "alive": true
+        },
+        {
+          "name": "レン",
+          "provider": "google",
+          "modelLabel": "Gemma 4 26B A4B",
+          "role": "人狼",
+          "alive": true
+        },
+        {
+          "name": "ユキ",
+          "provider": "cloudflare",
+          "modelLabel": "Llama 4 Scout 17B",
+          "role": "狂人",
+          "alive": true
+        },
+        {
+          "name": "ハルト",
+          "provider": "openrouter",
+          "modelLabel": "Google: Gemma 4 26B A4B",
+          "role": "占い師",
+          "alive": true
+        },
+        {
+          "name": "ミオ",
+          "provider": "nvidia",
+          "modelLabel": "Nemotron 3 Nano Omni",
+          "role": "村人",
+          "alive": true
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "matchId": "sim-1798812856709-3",
+      "slotLane": null,
+      "villagePreset": "standard6",
+      "villageLabel": "6人・基本",
+      "status": "queued",
+      "day": 1,
+      "phase": "ROLE_REVEAL",
+      "phaseLabel": "配役確認",
+      "discussionRound": 0,
+      "maxDiscussionRounds": 2,
+      "speakerCompleted": 0,
+      "speakerTotal": 6,
+      "aliveCount": 6,
+      "totalPlayers": 6,
+      "activeActorName": null,
+      "activeModelLabel": null,
+      "activeProvider": null,
+      "lastEvent": "開始待ち",
+      "recentEvents": [],
+      "turnCalls": 0,
+      "skippedTurns": 0,
+      "errorCount": 0,
+      "totalDays": null,
+      "winner": null,
+      "winReason": null,
+      "savedFileName": null,
+      "savedFileSizeBytes": null,
+      "logCount": null,
+      "startedAt": null,
+      "endedAt": null,
+      "errorMessage": null,
+      "playersSummary": []
+    },
+    {
+      "index": 4,
+      "matchId": "sim-1798812856709-4",
+      "slotLane": null,
+      "villagePreset": "standard6",
+      "villageLabel": "6人・基本",
+      "status": "queued",
+      "day": 1,
+      "phase": "ROLE_REVEAL",
+      "phaseLabel": "配役確認",
+      "discussionRound": 0,
+      "maxDiscussionRounds": 2,
+      "speakerCompleted": 0,
+      "speakerTotal": 6,
+      "aliveCount": 6,
+      "totalPlayers": 6,
+      "activeActorName": null,
+      "activeModelLabel": null,
+      "activeProvider": null,
+      "lastEvent": "開始待ち",
+      "recentEvents": [],
+      "turnCalls": 0,
+      "skippedTurns": 0,
+      "errorCount": 0,
+      "totalDays": null,
+      "winner": null,
+      "winReason": null,
+      "savedFileName": null,
+      "savedFileSizeBytes": null,
+      "logCount": null,
+      "startedAt": null,
+      "endedAt": null,
+      "errorMessage": null,
+      "playersSummary": []
+    },
+    {
+      "index": 5,
+      "matchId": "sim-1798812856709-5",
+      "slotLane": null,
+      "villagePreset": "standard6",
+      "villageLabel": "6人・基本",
+      "status": "queued",
+      "day": 1,
+      "phase": "ROLE_REVEAL",
+      "phaseLabel": "配役確認",
+      "discussionRound": 0,
+      "maxDiscussionRounds": 2,
+      "speakerCompleted": 0,
+      "speakerTotal": 6,
+      "aliveCount": 6,
+      "totalPlayers": 6,
+      "activeActorName": null,
+      "activeModelLabel": null,
+      "activeProvider": null,
+      "lastEvent": "開始待ち",
+      "recentEvents": [],
+      "turnCalls": 0,
+      "skippedTurns": 0,
+      "errorCount": 0,
+      "totalDays": null,
+      "winner": null,
+      "winReason": null,
+      "savedFileName": null,
+      "savedFileSizeBytes": null,
+      "logCount": null,
+      "startedAt": null,
+      "endedAt": null,
+      "errorMessage": null,
+      "playersSummary": []
+    }
+  ],
+  "recentEvents": [
+    {
+      "id": 1,
+      "timestamp": 1798812856783,
+      "matchIndex": null,
+      "slotLane": null,
+      "level": "info",
+      "message": "5戦（2並列）のシミュレーションを開始しました。窓口: CF / OR / NV / GM"
+    },
+    {
+      "id": 2,
+      "timestamp": 1798812856792,
+      "matchIndex": 1,
+      "slotLane": 1,
+      "level": "info",
+      "message": "#1 6人・基本 を開始"
+    },
+    {
+      "id": 3,
+      "timestamp": 1798812856797,
+      "matchIndex": 2,
+      "slotLane": 2,
+      "level": "info",
+      "message": "#2 6人・基本 を開始"
+    },
+    {
+      "id": 4,
+      "timestamp": 1798813024728,
+      "matchIndex": 2,
+      "slotLane": 2,
+      "level": "info",
+      "message": "#2 1日目 投票フェーズへ"
+    },
+    {
+      "id": 5,
+      "timestamp": 1798813039195,
+      "matchIndex": 1,
+      "slotLane": 1,
+      "level": "info",
+      "message": "#1 1日目 投票フェーズへ"
+    },
+    {
+      "id": 6,
+      "timestamp": 1798813115020,
+      "matchIndex": 2,
+      "slotLane": 2,
+      "level": "info",
+      "message": "#2 1日目 追放: アオイ"
+    }
+  ],
+  "warningMessage": null,
+  "cancelRequested": false,
+  "resumeCount": 0,
+  "resumedAt": null
+}

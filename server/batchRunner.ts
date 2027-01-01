@@ -12,6 +12,12 @@ import {
   resolveAvailableProviders,
   resolveBatchPresetForMatch,
 } from '../src/game/batchHelpers.ts';
+import {
+  isValidCheckpointState,
+  planResumeSnapshot,
+  type MatchCheckpointPayload,
+  type SavedMatchFileInfo,
+} from './batchResume.ts';
 import { buildMatchArchiveEntry } from '../src/game/archive.ts';
 import { PHASE_LABELS, PROVIDER_META, ROLE_META, VILLAGE_PRESETS } from '../src/game/models.ts';
 import {
@@ -54,6 +60,11 @@ export interface BatchRunnerDeps {
   getProviderHealth: () => ProviderHealthMap;
   saveMatchFile: (entry: MatchArchiveEntry) => string | { filePath: string; sizeBytes?: number; logCount?: number };
   saveBatchSummary?: (snapshot: BatchJobSnapshot) => string; // returns filename or path
+  saveMatchCheckpoint?: (matchId: string, payload: MatchCheckpointPayload) => void;
+  loadMatchCheckpoint?: (matchId: string) => MatchCheckpointPayload | null;
+  deleteMatchCheckpoint?: (matchId: string) => void;
+  findSavedMatchFile?: (matchId: string) => SavedMatchFileInfo | null;
+  getModelPlayCounts?: () => Record<string, number>;
 }
 
 const MAX_RECENT_EVENTS = 120;
@@ -78,6 +89,9 @@ export class BatchSimulationManager {
   private abortController: AbortController | null = null;
   private nextEventId = 1;
   private activeSaveSummary: ((snapshot: BatchJobSnapshot) => string) | null = null;
+  private activeSaveCheckpoint: ((matchId: string, payload: MatchCheckpointPayload) => void) | null = null;
+  private activeDeleteCheckpoint: ((matchId: string) => void) | null = null;
+  private activeReservedCounts: Record<string, number> = {};
   private lastPersistAt = 0;
 
   public restoreSnapshot(snapshot: BatchJobSnapshot | null): void {
@@ -158,6 +172,7 @@ export class BatchSimulationManager {
     if (!this.currentJob || this.currentJob.status !== 'running') {
       return { ok: false, snapshot: this.getSnapshot() };
     }
+    this.currentJob.cancelRequested = true;
     this.abortController?.abort();
     const now = Date.now();
     for (const m of this.currentJob.matches) {
@@ -165,12 +180,14 @@ export class BatchSimulationManager {
         m.status = 'cancelled';
         m.endedAt = now;
         m.lastEvent = '開始前に中断されました';
+        this.activeDeleteCheckpoint?.(m.matchId);
       } else if (m.status === 'running') {
         m.lastEvent = '停止処理中（応答完了待ち）…';
       }
     }
     this.recomputeCounters();
     this.pushEvent(null, null, 'warn', 'ユーザー操作により停止リクエストを受け付けました（進行中の応答が完了次第停止します）…');
+    this.persistSummary();
     return { ok: true, snapshot: this.getSnapshot() };
   }
 
@@ -272,6 +289,9 @@ export class BatchSimulationManager {
 
     this.nextEventId = 1;
     this.activeSaveSummary = deps.saveBatchSummary ?? null;
+    this.activeSaveCheckpoint = deps.saveMatchCheckpoint ?? null;
+    this.activeDeleteCheckpoint = deps.deleteMatchCheckpoint ?? null;
+    this.activeReservedCounts = {};
     this.abortController = new AbortController();
     this.currentJob = {
       jobId,
@@ -294,6 +314,9 @@ export class BatchSimulationManager {
       matches,
       recentEvents: [],
       warningMessage,
+      cancelRequested: false,
+      resumeCount: 0,
+      resumedAt: null,
     };
 
     this.pushEvent(
@@ -305,6 +328,92 @@ export class BatchSimulationManager {
     if (warningMessage) {
       this.pushEvent(null, null, 'warn', warningMessage);
     }
+    this.persistSummary();
+
+    const signal = this.abortController.signal;
+    void this.runPool(config, pools, providerSelection.providers, deps, signal);
+
+    return { ok: true, snapshot: this.getSnapshot()! };
+  }
+
+  public async resume(
+    snapshot: BatchJobSnapshot,
+    deps: BatchRunnerDeps
+  ): Promise<{ ok: true; snapshot: BatchJobSnapshot } | { ok: false; status: number; message: string }> {
+    if (this.isRunning()) {
+      return { ok: false, status: 409, message: 'すでに別のシミュレーションが実行中です。' };
+    }
+
+    const config = snapshot.config;
+    const status = deps.getProviderStatus();
+    const health = deps.getProviderHealth();
+    const providerSelection = resolveAvailableProviders(
+      config.matchMode,
+      status,
+      health,
+      config.avoidDailyLimited
+    );
+
+    if (providerSelection.providers.length === 0) {
+      this.restoreSnapshot(snapshot);
+      return { ok: false, status: 400, message: '自動再開に利用できるAPIキーが設定されていません。' };
+    }
+
+    const savedByMatchId: Record<string, SavedMatchFileInfo> = {};
+    if (deps.findSavedMatchFile) {
+      for (const m of snapshot.matches) {
+        if (m.status === 'running' || m.status === 'queued') {
+          const found = deps.findSavedMatchFile(m.matchId);
+          if (found) {
+            savedByMatchId[m.matchId] = found;
+          }
+        }
+      }
+    }
+
+    const plan = planResumeSnapshot(snapshot, savedByMatchId, Date.now());
+    this.activeSaveSummary = deps.saveBatchSummary ?? null;
+    this.activeSaveCheckpoint = deps.saveMatchCheckpoint ?? null;
+    this.activeDeleteCheckpoint = deps.deleteMatchCheckpoint ?? null;
+    this.activeReservedCounts = {};
+    this.currentJob = plan.snapshot;
+    const maxId = this.currentJob.recentEvents.reduce((acc, ev) => Math.max(acc, ev.id || 0), 0);
+    this.nextEventId = maxId + 1;
+    this.recomputeCounters();
+
+    if (plan.alreadySavedIndices.length > 0) {
+      for (const idx of plan.alreadySavedIndices) {
+        const slot = this.currentJob.matches.find((m) => m.index === idx);
+        if (slot) {
+          this.activeDeleteCheckpoint?.(slot.matchId);
+        }
+      }
+      this.pushEvent(
+        null,
+        null,
+        'save',
+        `再起動前に保存済みの対局を復元しました（#${plan.alreadySavedIndices.join(', #')}）。`
+      );
+    }
+
+    if (plan.pendingIndices.length === 0) {
+      this.currentJob.status = 'completed';
+      this.currentJob.endedAt = Date.now();
+      this.currentJob.etaMs = null;
+      this.currentJob.warningMessage = null;
+      this.pushEvent(null, null, 'win', 'すべての対局が再起動前に保存済みだったため完了として復元しました。');
+      this.persistSummary();
+      return { ok: true, snapshot: this.getSnapshot()! };
+    }
+
+    const pools = await deps.getModels();
+    this.abortController = new AbortController();
+    this.pushEvent(
+      null,
+      null,
+      'warn',
+      `サーバー再起動を検知したため、前回のシミュレーションを自動再開しました（再開 ${plan.resumeCount}回目 / 残り ${plan.pendingIndices.length}戦・${config.concurrency}並列）。`
+    );
     this.persistSummary();
 
     const signal = this.abortController.signal;
@@ -435,6 +544,18 @@ export class BatchSimulationManager {
         }
       }
     }
+    if (state.phase !== 'GAME_OVER' && this.activeSaveCheckpoint) {
+      try {
+        this.activeSaveCheckpoint(state.matchId, {
+          state,
+          turnCalls: m.turnCalls,
+          errorCount: m.errorCount,
+          savedAt: Date.now(),
+        });
+      } catch {
+        // Non-fatal checkpoint write error
+      }
+    }
   }
 
   private async runPool(
@@ -452,12 +573,16 @@ export class BatchSimulationManager {
         const idx = cursor++;
         if (idx >= this.currentJob.matches.length) return;
         const slot = this.currentJob.matches[idx];
+        if (slot.status === 'completed' || slot.status === 'failed' || slot.status === 'cancelled') {
+          continue;
+        }
 
         if (signal.aborted) {
           slot.status = 'cancelled';
           slot.slotLane = lane;
           slot.endedAt = Date.now();
           slot.lastEvent = '開始前に中断されました';
+          this.activeDeleteCheckpoint?.(slot.matchId);
           this.recomputeCounters();
           continue;
         }
@@ -527,26 +652,66 @@ export class BatchSimulationManager {
       }
 
       const preset = VILLAGE_PRESETS[slot.villagePreset];
-      const seats = buildBatchSeats(filteredProviders, preset.playerCount, pools, slot.index - 1);
+      let state: GameState;
+      const checkpoint = deps.loadMatchCheckpoint?.(slot.matchId) ?? null;
+      if (checkpoint && isValidCheckpointState(checkpoint.state, slot.matchId)) {
+        state = checkpoint.state;
+        if (typeof checkpoint.turnCalls === 'number' && checkpoint.turnCalls > slot.turnCalls) {
+          slot.turnCalls = checkpoint.turnCalls;
+        }
+        if (typeof checkpoint.errorCount === 'number' && checkpoint.errorCount > slot.errorCount) {
+          slot.errorCount = checkpoint.errorCount;
+        }
+        this.syncMatchFromState(
+          slot,
+          state,
+          `チェックポイントから再開（${state.day}日目・${PHASE_LABELS[state.phase] ?? state.phase}）`,
+          'warn'
+        );
+        this.pushEvent(
+          slot.index,
+          lane,
+          'warn',
+          `#${slot.index} をチェックポイントから再開しました（${state.day}日目・${PHASE_LABELS[state.phase] ?? state.phase}）`
+        );
+      } else {
+        const baseCounts = deps.getModelPlayCounts ? deps.getModelPlayCounts() : undefined;
+        const effectiveCounts: Record<string, number> | undefined = baseCounts
+          ? { ...baseCounts }
+          : undefined;
+        if (effectiveCounts) {
+          for (const [k, v] of Object.entries(this.activeReservedCounts)) {
+            effectiveCounts[k] = (effectiveCounts[k] ?? 0) + v;
+          }
+        }
+        const seats = buildBatchSeats(
+          filteredProviders,
+          preset.playerCount,
+          pools,
+          slot.index - 1,
+          effectiveCounts
+            ? { modelCounts: effectiveCounts, reserveCounts: this.activeReservedCounts }
+            : undefined
+        );
+        const shuffledRoles = [...preset.roles];
+        for (let i = shuffledRoles.length - 1; i > 0; i -= 1) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [shuffledRoles[i], shuffledRoles[j]] = [shuffledRoles[j], shuffledRoles[i]];
+        }
+        state = createInitialGameState(seats, {
+          matchId: slot.matchId,
+          source: 'live',
+          matchMode: config.matchMode,
+          villagePreset: slot.villagePreset,
+          maxDiscussionRounds: config.maxDiscussionRounds,
+          discussionTimeLimitSec: config.discussionTimeLimitSec,
+          roles: shuffledRoles,
+          now: Date.now(),
+        });
 
-      const shuffledRoles = [...preset.roles];
-      for (let i = shuffledRoles.length - 1; i > 0; i -= 1) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [shuffledRoles[i], shuffledRoles[j]] = [shuffledRoles[j], shuffledRoles[i]];
+        this.syncMatchFromState(slot, state, `${preset.shortLabel} を開始`);
+        this.pushEvent(slot.index, lane, 'info', `#${slot.index} ${preset.shortLabel} を開始`);
       }
-      let state = createInitialGameState(seats, {
-        matchId: slot.matchId,
-        source: 'live',
-        matchMode: config.matchMode,
-        villagePreset: slot.villagePreset,
-        maxDiscussionRounds: config.maxDiscussionRounds,
-        discussionTimeLimitSec: config.discussionTimeLimitSec,
-        roles: shuffledRoles,
-        now: Date.now(),
-      });
-
-      this.syncMatchFromState(slot, state, `${preset.shortLabel} を開始`);
-      this.pushEvent(slot.index, lane, 'info', `#${slot.index} ${preset.shortLabel} を開始`);
 
       const callActorTurn = async (
         curState: GameState,
@@ -1281,6 +1446,7 @@ export class BatchSimulationManager {
       slot.savedFileSizeBytes = savedFileSizeBytes;
       slot.logCount = logCount;
       slot.endedAt = Date.now();
+      this.activeDeleteCheckpoint?.(slot.matchId);
       this.syncMatchFromState(
         slot,
         state,
@@ -1301,6 +1467,7 @@ export class BatchSimulationManager {
         slot.status = 'cancelled';
         slot.endedAt = Date.now();
         slot.lastEvent = '中断されました';
+        this.activeDeleteCheckpoint?.(slot.matchId);
         this.recomputeCounters();
         this.pushEvent(slot.index, lane, 'warn', `#${slot.index} を中断しました`);
         this.persistSummary();
@@ -1311,6 +1478,7 @@ export class BatchSimulationManager {
       slot.endedAt = Date.now();
       slot.errorMessage = msg;
       slot.lastEvent = `エラー: ${msg}`;
+      this.activeDeleteCheckpoint?.(slot.matchId);
       this.recomputeCounters();
       this.pushEvent(slot.index, lane, 'error', `#${slot.index} 失敗: ${msg}`);
       this.persistSummary();

@@ -125,7 +125,7 @@ service cloud.firestore {
 
     // === /matches/{matchId} (Owner-Scoped Match Archive) ===
     match /matches/{matchId} {
-      allow get: if isVerified() && isValidId(matchId) && existing().ownerId == request.auth.uid;
+      allow get: if isVerified() && isValidId(matchId) && (resource == null || existing().ownerId == request.auth.uid);
       allow list: if isVerified() && existing().ownerId == request.auth.uid;
       allow create: if isVerified()
         && isValidId(matchId)
@@ -152,7 +152,7 @@ service cloud.firestore {
 
     // === /simulations/{jobId} (Owner-Scoped Batch Summaries) ===
     match /simulations/{jobId} {
-      allow get: if isVerified() && isValidSimJobId(jobId) && existing().ownerId == request.auth.uid;
+      allow get: if isVerified() && isValidSimJobId(jobId) && (resource == null || existing().ownerId == request.auth.uid);
       allow list: if isVerified() && existing().ownerId == request.auth.uid;
       allow create: if isVerified()
         && isValidSimJobId(jobId)

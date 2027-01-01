@@ -60,7 +60,7 @@ export function GameOverModal({
 
         {/* Role Reveal Grid */}
         <div className="p-4 sm:p-6 max-h-[52vh] overflow-y-auto log-scroll">
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3">
           {gameState.players.map((p) => {
             const meta = ROLE_META[p.role];
             const providerMeta = PROVIDER_META[p.provider];

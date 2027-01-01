@@ -467,7 +467,8 @@ export function buildDefaultSeats(
   nvModels: ModelOption[] = CURATED_NVIDIA_MODELS,
   googleModels: ModelOption[] = CURATED_GOOGLE_MODELS,
   seatCount: number = 6,
-  status?: ProviderStatus
+  status?: ProviderStatus,
+  modelCounts?: Record<string, number>
 ): SeatConfig[] {
   const safeCount = Math.max(6, Math.min(SEAT_PERSONAS.length, Math.round(seatCount)));
   const pools: Record<ProviderId, ModelOption[]> = {
@@ -491,6 +492,84 @@ export function buildDefaultSeats(
               : mode === 'nvidia_only'
                 ? (['nvidia'] as ProviderId[])
                 : (['google'] as ProviderId[]);
+
+  if (modelCounts) {
+    const candidates: Array<{
+      provider: ProviderId;
+      model: ModelOption;
+      key: string;
+      family: ModelFamilyId;
+    }> = [];
+    const seen = new Set<string>();
+    for (const provider of activeOrder) {
+      for (const model of pools[provider]) {
+        const key = `${provider}::${model.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        candidates.push({
+          provider,
+          model,
+          key,
+          family: getModelFamily(model.id, model.label),
+        });
+      }
+    }
+
+    const usedProviderCount: Record<ProviderId, number> = {
+      cloudflare: 0,
+      openrouter: 0,
+      nvidia: 0,
+      google: 0,
+    };
+    const usedModelIds = new Set<string>();
+    const usedFamilies = new Set<ModelFamilyId>();
+    const localPickCount: Record<string, number> = {};
+
+    return SEAT_PERSONAS.slice(0, safeCount).map((persona, seatIndex) => {
+      const getCount = (key: string) => (modelCounts[key] ?? 0) + (localPickCount[key] ?? 0);
+      const chooseFrom = (list: typeof candidates) => {
+        let best = list[0];
+        for (let i = 1; i < list.length; i += 1) {
+          const cur = list[i];
+          const bestProv = usedProviderCount[best.provider];
+          const curProv = usedProviderCount[cur.provider];
+          if (curProv !== bestProv) {
+            if (curProv < bestProv) best = cur;
+            continue;
+          }
+          const bestCount = getCount(best.key);
+          const curCount = getCount(cur.key);
+          if (curCount !== bestCount) {
+            if (curCount < bestCount) best = cur;
+            continue;
+          }
+          const bestFamUsed = usedFamilies.has(best.family) ? 1 : 0;
+          const curFamUsed = usedFamilies.has(cur.family) ? 1 : 0;
+          if (curFamUsed !== bestFamUsed) {
+            if (curFamUsed < bestFamUsed) best = cur;
+          }
+        }
+        return best;
+      };
+
+      const unused = candidates.filter((c) => !usedModelIds.has(c.model.id));
+      const picked = unused.length > 0 ? chooseFrom(unused) : chooseFrom(candidates);
+
+      usedModelIds.add(picked.model.id);
+      usedFamilies.add(picked.family);
+      usedProviderCount[picked.provider] += 1;
+      localPickCount[picked.key] = (localPickCount[picked.key] ?? 0) + 1;
+
+      return {
+        seatIndex,
+        name: persona.name,
+        monogram: persona.monogram,
+        provider: picked.provider,
+        modelId: picked.model.id,
+        modelLabel: picked.model.label,
+      };
+    });
+  }
 
   const usedCount: Record<ProviderId, number> = {
     cloudflare: 0,

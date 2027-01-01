@@ -68,6 +68,7 @@ import {
   saveMatchToArchive,
   saveMatchToServerArchive,
 } from './game/archive';
+import { countModelAppearances } from './game/batchHelpers';
 import type {
   AiTurnParsed,
   AiTurnResponse,
@@ -216,7 +217,8 @@ export default function App() {
             nextNv,
             nextGoogle,
             prev.length || VILLAGE_PRESETS.std12.roles.length,
-            nextStatus
+            nextStatus,
+            countModelAppearances(archiveRef.current)
           )
         );
       })
@@ -232,7 +234,28 @@ export default function App() {
     if (isQuotaExceededError(error)) {
       return `Firestore無料枠の上限に達しました。翌日リセットされます（確認: https://console.firebase.google.com/project/${firebaseProjectId}/firestore/databases/${firestoreDatabaseId}/data?openUpgradeDialog=true）`;
     }
-    return 'クラウド同期に失敗しました。通信状況やログイン状態をご確認ください。';
+    const raw = error instanceof Error ? error.message : String(error);
+    try {
+      const parsed = JSON.parse(raw) as { error?: string; operationType?: string; path?: string | null };
+      const detail = String(parsed.error ?? '');
+      const lower = detail.toLowerCase();
+      const target = parsed.path ? `（${parsed.path}）` : '';
+      if (lower.includes('permission') || lower.includes('insufficient')) {
+        return `Firestoreの権限エラーが発生しました${target}。再読み込みしても解消しない場合はお知らせください。`;
+      }
+      if (lower.includes('offline') || lower.includes('unavailable') || lower.includes('network')) {
+        return `通信エラーでFirestoreに接続できませんでした${target}。接続を確認してください。`;
+      }
+      if (detail) {
+        return `クラウド同期エラー${target}: ${detail}`;
+      }
+    } catch {
+      // Fall through to plain message checks
+    }
+    if (raw.toLowerCase().includes('permission') || raw.toLowerCase().includes('insufficient')) {
+      return 'Firestoreの権限エラーが発生しました。再読み込み後にお試しください。';
+    }
+    return 'クラウド同期に失敗しました。再読み込み後にお試しください。';
   }, []);
 
   const syncWithCloudNow = useCallback(
@@ -465,7 +488,8 @@ export default function App() {
           nvModels,
           googleModels,
           VILLAGE_PRESETS[villagePreset].roles.length,
-          providerStatus
+          providerStatus,
+          countModelAppearances(archiveRef.current)
         )
       );
       setLiveBlockedReason(null);
@@ -484,7 +508,8 @@ export default function App() {
           nvModels,
           googleModels,
           VILLAGE_PRESETS[preset].roles.length,
-          providerStatus
+          providerStatus,
+          countModelAppearances(archiveRef.current)
         )
       );
     },
@@ -584,7 +609,8 @@ export default function App() {
             nvModels,
             googleModels,
             presetConfig.roles.length,
-            providerStatus
+            providerStatus,
+            countModelAppearances(archiveRef.current)
           );
     aiAbortRef.current = false;
     const fresh = createInitialGameState(activeSeats, {
@@ -1907,7 +1933,7 @@ export default function App() {
       </header>
 
       {/* Mobile Compact Phase + Horizontal Avatar Strip (replaces jarring Tab Split!) */}
-      <div className="lg:hidden shrink-0 border-b border-[#F6F0E4]/10 bg-[#101521] px-3 pt-2 pb-1.5 space-y-1.5">
+      <div className="lg:hidden shrink-0 border-b border-[#F6F0E4]/10 bg-[#101521] px-3 pt-1.5 pb-1 space-y-1">
         <div className="flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="font-display font-bold text-[#F5D68E] font-mono-tabular whitespace-nowrap">
@@ -1922,13 +1948,13 @@ export default function App() {
           <button
             type="button"
             onClick={() => setShowMobileBoardSheet(true)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1B2335] text-[11px] font-mono-tabular text-[#E7E0D2] shrink-0"
+            className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded-full bg-[#1B2335] hover:bg-[#232D44] text-[11px] font-mono-tabular text-[#E7E0D2] shrink-0 transition-colors"
           >
             <span>生存 {alivePlayersCount}/{gameState.players.length}</span>
           </button>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto pb-0.5 -mx-1 px-1">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mx-1 px-1">
           {gameState.players.map((p) => {
             const isActive = gameState.activeActorId === p.id;
             const isSelected = selectedPlayerId === p.id;
@@ -2056,12 +2082,12 @@ export default function App() {
         </div>
       </main>
 
-      {/* Mobile Bottom Fixed Thumb Dock (4 large 44px+ buttons in thumb zone!) */}
+      {/* Mobile Bottom Fixed Thumb Dock (5 large 44px+ buttons in thumb zone!) */}
       <nav
         aria-label="モバイル操作バー"
-        className="lg:hidden shrink-0 z-30 border-t border-[#F6F0E4]/10 bg-[#0D111A]/96 backdrop-blur-lg px-2 pt-1 pb-[max(0.45rem,env(safe-area-inset-bottom))]"
+        className="lg:hidden shrink-0 z-30 border-t border-[#F6F0E4]/10 bg-[#0D111A]/96 backdrop-blur-lg px-1.5 pt-1 pb-[max(0.45rem,env(safe-area-inset-bottom))]"
       >
-        <div className="grid grid-cols-4 gap-1">
+        <div className="grid grid-cols-5 gap-1">
           <button
             type="button"
             onClick={() => setAutoPlay((p) => !p)}
@@ -2073,7 +2099,7 @@ export default function App() {
             ) : (
               <Play className="w-[18px] h-[18px] text-[#F5D68E]" aria-hidden="true" />
             )}
-            <span>{autoPlay ? '停止' : '再生'}</span>
+            <span className="whitespace-nowrap">{autoPlay ? '停止' : '再生'}</span>
           </button>
 
           <button
@@ -2083,13 +2109,27 @@ export default function App() {
             className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-[11px] font-medium text-[#E7E0D2] disabled:opacity-40"
           >
             <SkipForward className="w-[18px] h-[18px]" aria-hidden="true" />
-            <span>次の手</span>
+            <span className="whitespace-nowrap">次の手</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFastSpeed((f) => !f)}
+            aria-pressed={fastSpeed}
+            aria-label={fastSpeed ? '再生速度: 高速（通常に戻す）' : '再生速度: 通常（高速にする）'}
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-[11px] font-medium transition-colors ${
+              fastSpeed ? 'bg-[#F0C975]/16 text-[#F5D68E]' : 'text-[#A8B4C9]'
+            }`}
+          >
+            <FastForward className="w-[18px] h-[18px]" aria-hidden="true" />
+            <span className="whitespace-nowrap">{fastSpeed ? '高速' : '通常'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setGodMode((g) => !g)}
             aria-pressed={godMode}
+            aria-label={godMode ? '神視点をオフにする' : '神視点をオンにする'}
             className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-[11px] font-medium transition-colors ${
               godMode ? 'bg-[#73A3EC]/16 text-[#DCEAFF]' : 'text-[#A8B4C9]'
             }`}
@@ -2099,7 +2139,7 @@ export default function App() {
             ) : (
               <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />
             )}
-            <span>{godMode ? '神視点 ON' : '神視点 OFF'}</span>
+            <span className="whitespace-nowrap">神視点</span>
           </button>
 
           <button
@@ -2108,7 +2148,7 @@ export default function App() {
             className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-[11px] font-medium text-[#E7E0D2]"
           >
             <LayoutGrid className="w-[18px] h-[18px] text-[#F5D68E]" aria-hidden="true" />
-            <span>盤面</span>
+            <span className="whitespace-nowrap">盤面</span>
           </button>
         </div>
       </nav>
@@ -2124,18 +2164,31 @@ export default function App() {
           <div className="max-h-[82dvh] rounded-t-2xl bg-[#101521] border-t border-[#F6F0E4]/16 flex flex-col overflow-hidden">
             <div className="flex flex-col items-center pt-2 pb-2 px-4 border-b border-[#F6F0E4]/10 shrink-0">
               <span className="w-10 h-1 rounded-full bg-[#F6F0E4]/22 mb-2" aria-hidden="true" />
-              <div className="w-full flex items-center justify-between">
-                <span className="font-display text-sm font-bold text-[#F6F0E4]">
-                  村の盤面・参加者（生存 {alivePlayersCount}/{gameState.players.length}）
+              <div className="w-full flex items-center justify-between gap-2">
+                <span className="font-display text-sm font-bold text-[#F6F0E4] truncate">
+                  盤面・参加者（生存 {alivePlayersCount}/{gameState.players.length}）
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setShowMobileBoardSheet(false)}
-                  aria-label="盤面シートを閉じる"
-                  className="min-w-[44px] min-h-[40px] flex items-center justify-center text-[#A8B4C9]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileBoardSheet(false);
+                      handleRestartCurrent();
+                    }}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-full bg-[#1B2335] hover:bg-[#232D44] text-xs font-medium text-[#E7E0D2] transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-[#F5D68E]" aria-hidden="true" />
+                    <span>やり直す</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileBoardSheet(false)}
+                    aria-label="盤面シートを閉じる"
+                    className="min-w-[40px] min-h-[38px] flex items-center justify-center text-[#A8B4C9] hover:text-[#F6F0E4]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto log-scroll p-3 pb-[max(1.2rem,env(safe-area-inset-bottom))]">

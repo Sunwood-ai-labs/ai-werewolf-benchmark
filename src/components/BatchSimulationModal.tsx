@@ -63,6 +63,60 @@ const COUNT_PRESETS = [3, 5, 10, 20] as const;
 const CONCURRENCY_PRESETS = [1, 2, 3, 4, 5] as const;
 const ROUND_PRESETS = [2, 3, 4] as const;
 
+const QUICK_START_PRESETS: Array<{
+  id: string;
+  title: string;
+  subtitle: string;
+  durationHint: string;
+  patch: Partial<BatchSimulationConfig>;
+}> = [
+  {
+    id: 'quick-1',
+    title: 'お試し 1戦',
+    subtitle: '6人村・1並列',
+    durationHint: '約3〜6分',
+    patch: {
+      totalMatches: 1,
+      concurrency: 1,
+      villagePreset: 'standard6',
+      matchMode: 'all_versus',
+      maxDiscussionRounds: 2,
+      avoidDailyLimited: true,
+      autoSkipOnError: true,
+    },
+  },
+  {
+    id: 'balanced-4',
+    title: 'おすすめ 4戦',
+    subtitle: '全8構成・2並列',
+    durationHint: '約10〜15分',
+    patch: {
+      totalMatches: 4,
+      concurrency: 2,
+      villagePreset: 'mix',
+      matchMode: 'all_versus',
+      maxDiscussionRounds: 2,
+      avoidDailyLimited: true,
+      autoSkipOnError: true,
+    },
+  },
+  {
+    id: 'bench-10',
+    title: 'しっかり 10戦',
+    subtitle: '全8構成・3並列',
+    durationHint: '約20〜35分',
+    patch: {
+      totalMatches: 10,
+      concurrency: 3,
+      villagePreset: 'mix',
+      matchMode: 'all_versus',
+      maxDiscussionRounds: 2,
+      avoidDailyLimited: true,
+      autoSkipOnError: true,
+    },
+  },
+];
+
 const MODE_OPTIONS: Array<{ id: MatchMode; label: string }> = [
   { id: 'all_versus', label: 'おまかせ混合（全窓口）' },
   { id: 'tri_versus', label: '3窓口バランス（CF / OR / NV）' },
@@ -261,14 +315,15 @@ export function BatchSimulationModal({
     [config.matchMode, config.avoidDailyLimited, providerStatus, providerHealth]
   );
 
-  const handleStart = async () => {
+  const handleStart = async (overrideConfig?: BatchSimulationConfig) => {
+    const payload = overrideConfig ?? config;
     setErrorMsg(null);
     setSubmitting(true);
     try {
       const resp = await fetch('/api/simulations/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(config),
+        body: JSON.stringify(payload),
       });
       const data = (await resp.json()) as {
         ok?: boolean;
@@ -278,8 +333,10 @@ export function BatchSimulationModal({
       };
       if (!resp.ok || !data.ok || !data.job) {
         setErrorMsg(data.message ?? 'シミュレーションを開始できませんでした。');
+        setView('config');
         return;
       }
+      setConfig({ ...payload });
       if (data.health && onHealthChange) onHealthChange(data.health);
       onJobChange(data.job);
       setView('progress');
@@ -288,6 +345,20 @@ export function BatchSimulationModal({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const buildRetryConfigFromHistory = (item: BatchSummaryListItem): BatchSimulationConfig => {
+    const totalMatches = Math.max(1, Math.min(30, item.config?.totalMatches ?? (item.totalMatches || 4)));
+    const concurrency = Math.max(
+      1,
+      Math.min(totalMatches, item.config?.concurrency ?? (item.concurrency || 2))
+    );
+    return {
+      ...DEFAULT_BATCH_CONFIG,
+      ...(item.config ?? {}),
+      totalMatches,
+      concurrency,
+    };
   };
 
   const handleCancel = async () => {
@@ -365,10 +436,10 @@ export function BatchSimulationModal({
                 {meta.label}
               </span>
             </div>
-            <div className="text-[10px] font-mono-tabular text-[#8D9AB2] truncate">
+            <div className="text-[10px] font-mono-tabular text-[#8D9AB2] whitespace-nowrap overflow-hidden text-ellipsis">
               {configured
-                ? `本日OK ${entry?.okCountToday ?? 0} · 制限 ${entry?.rateLimitCountToday ?? 0} · ERR ${entry?.errorCountToday ?? 0}`
-                : '環境変数未設定'}
+                ? `OK ${entry?.okCountToday ?? 0} · 制限 ${entry?.rateLimitCountToday ?? 0} · ERR ${entry?.errorCountToday ?? 0}`
+                : '未設定'}
             </div>
           </div>
         );
@@ -428,14 +499,15 @@ export function BatchSimulationModal({
                   role="tab"
                   aria-selected={view === 'progress'}
                   onClick={() => setView('progress')}
-                  className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 px-3 h-9 sm:h-8 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                     view === 'progress'
                       ? 'bg-[#253042] text-[#F5D68E]'
                       : 'text-[#A8B4C9] hover:text-[#F6F0E4]'
                   }`}
                 >
                   <Activity className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>進捗モニター</span>
+                  <span className="sm:hidden">進捗</span>
+                  <span className="hidden sm:inline">進捗モニター</span>
                 </button>
               )}
               <button
@@ -443,7 +515,7 @@ export function BatchSimulationModal({
                 role="tab"
                 aria-selected={view === 'config'}
                 onClick={() => setView('config')}
-                className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 px-3 h-9 sm:h-8 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                   view === 'config'
                     ? 'bg-[#253042] text-[#F5D68E]'
                     : 'text-[#A8B4C9] hover:text-[#F6F0E4]'
@@ -457,14 +529,15 @@ export function BatchSimulationModal({
                 role="tab"
                 aria-selected={view === 'history'}
                 onClick={() => setView('history')}
-                className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 px-3 h-9 sm:h-8 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                   view === 'history'
                     ? 'bg-[#253042] text-[#F5D68E]'
                     : 'text-[#A8B4C9] hover:text-[#F6F0E4]'
                 }`}
               >
                 <History className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>JSON履歴 ({historyItems.length})</span>
+                <span className="sm:hidden">履歴 ({historyItems.length})</span>
+                <span className="hidden sm:inline">JSON履歴 ({historyItems.length})</span>
               </button>
             </div>
 
@@ -479,6 +552,49 @@ export function BatchSimulationModal({
         <div className="flex-1 min-h-0 overflow-y-auto log-scroll p-4 sm:p-6">
           {view === 'config' ? (
             <div className="max-w-3xl mx-auto flex flex-col gap-5">
+              {/* Clear 3-step usage strip & quick-start presets */}
+              <section className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#C8D0DF]">
+                  <span className="font-semibold text-[#F5D68E]">使い方</span>
+                  <span>1. コースを選ぶ</span>
+                  <span className="text-[#F6F0E4]/25" aria-hidden="true">→</span>
+                  <span>2. 下の「開始」を押す</span>
+                  <span className="text-[#F6F0E4]/25" aria-hidden="true">→</span>
+                  <span>3. 完了ごとに「記録」「戦歴」へ自動保存</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5" role="group" aria-label="かんたんコース">
+                  {QUICK_START_PRESETS.map((preset) => {
+                    const selected =
+                      config.totalMatches === preset.patch.totalMatches &&
+                      config.concurrency === preset.patch.concurrency &&
+                      config.villagePreset === preset.patch.villagePreset &&
+                      config.matchMode === preset.patch.matchMode;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => setConfig((prev) => ({ ...prev, ...preset.patch }))}
+                        aria-pressed={selected}
+                        className={`text-left rounded-xl px-4 py-3 border transition-colors min-h-[58px] flex flex-col gap-0.5 ${
+                          selected
+                            ? 'bg-[#F0C975]/16 border-[#F0C975]/65 text-[#FFF4D6]'
+                            : 'bg-[#121824] border-[#F2ECE0]/12 text-[#E7E0D2] hover:border-[#F2ECE0]/30'
+                        }`}
+                      >
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-sm font-bold">{preset.title}</span>
+                          <span className="text-[11px] font-mono-tabular text-[#F5D68E]">
+                            {preset.durationHint}
+                          </span>
+                        </div>
+                        <span className="text-[11.5px] text-[#A8B4C9]">{preset.subtitle}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
               {providerHealthStrip}
 
               {/* Daily limit notice */}
@@ -579,7 +695,7 @@ export function BatchSimulationModal({
                         concurrency: Math.min(prev.concurrency, val),
                       }));
                     }}
-                    className="w-full h-10 rounded-lg bg-[#0B0F17] border border-[#F2ECE0]/14 px-3 text-sm font-mono-tabular text-[#F6F0E4] focus:outline-none focus:ring-1 focus:ring-[#F0C975]"
+                    className="w-full h-11 sm:h-10 rounded-lg bg-[#0B0F17] border border-[#F2ECE0]/14 px-3 text-base sm:text-sm font-mono-tabular text-[#F6F0E4] focus:outline-none focus:ring-1 focus:ring-[#F0C975]"
                   />
                 </div>
 
@@ -632,7 +748,7 @@ export function BatchSimulationModal({
                         villagePreset: e.target.value as BatchVillageChoice,
                       }))
                     }
-                    className="h-10 rounded-lg bg-[#0B0F17] border border-[#F2ECE0]/14 px-3 text-xs text-[#F6F0E4] focus:outline-none focus:ring-1 focus:ring-[#F0C975]"
+                    className="h-11 sm:h-10 rounded-lg bg-[#0B0F17] border border-[#F2ECE0]/14 px-3 text-base sm:text-xs text-[#F6F0E4] focus:outline-none focus:ring-1 focus:ring-[#F0C975]"
                   >
                     <option value="mix">おまかせ混合（全8構成・6〜12人村）</option>
                     {VILLAGE_PRESET_LIST.map((p) => (
@@ -653,7 +769,7 @@ export function BatchSimulationModal({
                     onChange={(e) =>
                       setConfig((prev) => ({ ...prev, matchMode: e.target.value as MatchMode }))
                     }
-                    className="h-10 rounded-lg bg-[#0B0F17] border border-[#F2ECE0]/14 px-3 text-xs text-[#F6F0E4] focus:outline-none focus:ring-1 focus:ring-[#F0C975]"
+                    className="h-11 sm:h-10 rounded-lg bg-[#0B0F17] border border-[#F2ECE0]/14 px-3 text-base sm:text-xs text-[#F6F0E4] focus:outline-none focus:ring-1 focus:ring-[#F0C975]"
                   >
                     {MODE_OPTIONS.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -836,14 +952,27 @@ export function BatchSimulationModal({
                             <span className="truncate text-[#78E2AE]">{item.summaryFileName}</span>
                           </div>
                         </div>
-                        <a
-                          href={`/api/simulations/${encodeURIComponent(item.jobId)}/export`}
-                          download
-                          className="inline-flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-lg text-xs font-medium bg-[#4CC38A]/14 text-[#78E2AE] hover:bg-[#4CC38A]/24 transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>バンドルJSON</span>
-                        </a>
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                          <button
+                            type="button"
+                            disabled={submitting || isRunning}
+                            onClick={() => {
+                              void handleStart(buildRetryConfigFromHistory(item));
+                            }}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 h-10 sm:h-9 rounded-lg text-xs font-semibold bg-[#F0C975]/16 text-[#F5D68E] hover:bg-[#F0C975]/26 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{item.status === 'cancelled' || item.status === 'failed' ? 'この条件で再実行' : '同じ条件で実行'}</span>
+                          </button>
+                          <a
+                            href={`/api/simulations/${encodeURIComponent(item.jobId)}/export`}
+                            download
+                            className="inline-flex items-center justify-center gap-1.5 px-3.5 h-10 sm:h-9 rounded-lg text-xs font-medium bg-[#4CC38A]/14 text-[#78E2AE] hover:bg-[#4CC38A]/24 transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>バンドルJSON</span>
+                          </a>
+                        </div>
                       </article>
                     );
                   })}
@@ -880,7 +1009,9 @@ export function BatchSimulationModal({
                     )}
 
                     <span className="font-mono-tabular text-sm sm:text-base font-bold text-[#F6F0E4]">
-                      {doneCount} / {job.config.totalMatches}戦（{progressPct}%）
+                      {job.status === 'cancelled'
+                        ? `完了 ${job.completedCount} / ${job.config.totalMatches}戦（中断${job.cancelledCount}）`
+                        : `${doneCount} / ${job.config.totalMatches}戦（${progressPct}%）`}
                     </span>
                     <span className="text-xs text-[#9AA6BD]">
                       · {job.config.concurrency}並列 · 議論{job.config.maxDiscussionRounds}周
@@ -917,7 +1048,9 @@ export function BatchSimulationModal({
                         ? 'bg-[#4CC38A]'
                         : job.status === 'failed'
                           ? 'bg-[#E06C75]'
-                          : 'bg-[#F0C975]'
+                          : job.status === 'cancelled'
+                            ? 'bg-[#64748B]'
+                            : 'bg-[#F0C975]'
                     }`}
                     style={{ width: `${Math.max(progressPct, isRunning ? 3 : 0)}%` }}
                   />
@@ -927,6 +1060,12 @@ export function BatchSimulationModal({
                   <p className="text-[11px] text-[#F0C58A] flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span>{job.warningMessage}</span>
+                  </p>
+                )}
+
+                {(job.status === 'cancelled' || job.status === 'failed') && (
+                  <p className="rounded-xl border border-[#F0C975]/25 bg-[#1B1811] px-3.5 py-2.5 text-xs text-[#EDE4D2] leading-relaxed">
+                    途中ターンからの復元には未対応です。完了済みの試合は「記録」に保存されています。下の「同じ条件で再実行」から新しいバッチ（{job.config.totalMatches}戦・{job.config.concurrency}並列）としてやり直せます。
                   </p>
                 )}
 
@@ -963,7 +1102,7 @@ export function BatchSimulationModal({
                     </p>
                   </div>
 
-                  <div className="rounded-lg bg-[#0B0F17] border border-[#F2ECE0]/8 px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="rounded-lg bg-[#0B0F17] border border-[#F2ECE0]/8 px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                     <div className="min-w-0">
                       <p className="text-[11px] text-[#9AA6BD] whitespace-nowrap">JSON保存</p>
                       <p className="mt-0.5 font-mono-tabular text-xs sm:text-sm font-bold text-[#78E2AE] inline-flex items-center gap-1 whitespace-nowrap">
@@ -975,7 +1114,7 @@ export function BatchSimulationModal({
                       href={`/api/simulations/${encodeURIComponent(job.jobId)}/export`}
                       download
                       title="この回の集計と全対戦JSONをまとめて保存"
-                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-[10px] font-semibold bg-[#4CC38A]/16 text-[#78E2AE] hover:bg-[#4CC38A]/26 transition-colors whitespace-nowrap shrink-0"
+                      className="inline-flex items-center justify-center gap-1 min-h-[34px] sm:min-h-[26px] px-3 py-1 rounded-md text-[11px] sm:text-[10.5px] font-semibold bg-[#4CC38A]/16 text-[#78E2AE] hover:bg-[#4CC38A]/26 transition-colors whitespace-nowrap shrink-0 w-fit"
                     >
                       <Download className="w-3 h-3" aria-hidden="true" />
                       <span>一括JSON</span>
@@ -1070,7 +1209,7 @@ export function BatchSimulationModal({
                         type="button"
                         onClick={() => setMatchFilter(f.id)}
                         aria-pressed={matchFilter === f.id}
-                        className={`px-2.5 h-7 rounded-full text-[10.5px] font-mono-tabular transition-colors whitespace-nowrap ${
+                        className={`px-3 min-h-[36px] sm:min-h-[28px] rounded-full text-[11px] sm:text-[10.5px] font-mono-tabular transition-colors whitespace-nowrap ${
                           matchFilter === f.id
                             ? 'bg-[#F0C975]/22 text-[#F5D68E]'
                             : 'bg-[#121824] text-[#9AA6BD] hover:text-[#F6F0E4]'
@@ -1128,7 +1267,7 @@ export function BatchSimulationModal({
                                 onClick={() => toggleMatchExpanded(m.matchId)}
                                 aria-expanded={isExpanded}
                                 aria-label={`#${m.index} の詳細を${isExpanded ? '閉じる' : '表示'}`}
-                                className="inline-flex items-center gap-0.5 px-1.5 h-6 rounded-md text-[10px] text-[#A8B4C9] hover:text-[#F6F0E4] hover:bg-[#F2ECE0]/10 transition-colors"
+                                className="inline-flex items-center gap-0.5 px-2.5 min-h-[36px] sm:min-h-[26px] rounded-md text-[11px] sm:text-[10px] text-[#A8B4C9] hover:text-[#F6F0E4] hover:bg-[#F2ECE0]/10 transition-colors"
                               >
                                 <span>詳細</span>
                                 {isExpanded ? (
@@ -1336,7 +1475,7 @@ export function BatchSimulationModal({
                   <button
                     type="button"
                     onClick={() => setShowFeed((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E7E0D2] hover:text-[#F5D68E] transition-colors"
+                    className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[28px] text-xs font-semibold text-[#E7E0D2] hover:text-[#F5D68E] transition-colors"
                     aria-expanded={showFeed}
                   >
                     <span>リアルタイム進行ログ（{recentEventsFiltered.length}件）</span>
@@ -1361,7 +1500,7 @@ export function BatchSimulationModal({
                           type="button"
                           onClick={() => setEventFilter(f.id)}
                           aria-pressed={eventFilter === f.id}
-                          className={`px-2 h-6 rounded-full text-[10px] transition-colors ${
+                          className={`px-2.5 min-h-[34px] sm:min-h-[24px] rounded-full text-[11px] sm:text-[10px] transition-colors ${
                             eventFilter === f.id
                               ? 'bg-[#253042] text-[#F5D68E]'
                               : 'text-[#9AA6BD] hover:text-[#F6F0E4]'
@@ -1376,7 +1515,7 @@ export function BatchSimulationModal({
                         onChange={(e) =>
                           setEventMatchFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
                         }
-                        className="h-6 rounded-md bg-[#121824] border border-[#F2ECE0]/12 px-2 text-[10px] text-[#E7E0D2] focus:outline-none"
+                        className="min-h-[36px] sm:min-h-[24px] rounded-md bg-[#121824] border border-[#F2ECE0]/12 px-2 text-base sm:text-[10px] text-[#E7E0D2] focus:outline-none"
                       >
                         <option value="all">全対戦</option>
                         {job.matches.map((m) => (
@@ -1428,7 +1567,9 @@ export function BatchSimulationModal({
               <button
                 type="button"
                 disabled={submitting || isRunning || providerPreview.providers.length === 0}
-                onClick={handleStart}
+                onClick={() => {
+                  void handleStart();
+                }}
                 className="inline-flex items-center justify-center gap-2 px-5 sm:px-6 h-11 sm:h-10 rounded-xl text-xs sm:text-sm font-bold bg-[#F0C975] text-[#141008] hover:brightness-105 disabled:opacity-45 transition-all whitespace-nowrap"
               >
                 {submitting ? (
@@ -1494,6 +1635,22 @@ export function BatchSimulationModal({
                       <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                     )}
                     <span>停止する</span>
+                  </button>
+                ) : job && (job.status === 'cancelled' || job.status === 'failed') ? (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      void handleStart({ ...job.config });
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 h-11 sm:h-10 rounded-xl text-xs font-semibold bg-[#F0C975] text-[#141008] hover:brightness-105 disabled:opacity-50 transition-all whitespace-nowrap"
+                  >
+                    {submitting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span>同じ条件で再実行</span>
                   </button>
                 ) : (
                   <button

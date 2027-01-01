@@ -370,7 +370,7 @@ export function LogPanel({
         frameless
           ? 'h-full min-h-0'
           : fillHeight
-            ? 'h-full min-h-[260px] rounded-2xl border border-[#F6F0E4]/10'
+            ? 'h-full min-h-[260px] rounded-none border-0 lg:rounded-2xl lg:border lg:border-[#F6F0E4]/10'
             : 'rounded-2xl border border-[#F6F0E4]/10 min-h-[420px] h-[calc(100dvh-132px)] lg:h-auto lg:min-h-[540px] lg:max-h-[calc(100vh-100px)]'
       }`}
     >
@@ -447,7 +447,7 @@ export function LogPanel({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="名前・発言・役職で検索 (/)"
               aria-label="ログ内を検索"
-              className="w-full pl-9 pr-9 py-2 rounded-full bg-[#0A0D14] text-xs text-[#F6F0E4] placeholder:text-[#747F91] focus:outline-none focus:ring-1 focus:ring-[#F0C975]/60 min-h-[40px] sm:min-h-[34px]"
+              className="w-full pl-9 pr-9 py-2 rounded-full bg-[#0A0D14] text-base sm:text-xs text-[#F6F0E4] placeholder:text-[#747F91] focus:outline-none focus:ring-1 focus:ring-[#F0C975]/60 min-h-[44px] sm:min-h-[34px]"
             />
             {searchQuery && (
               <button
@@ -467,7 +467,7 @@ export function LogPanel({
               <button
                 type="button"
                 onClick={() => setDayFilter('all')}
-                className={`px-2.5 py-1 text-[11px] rounded-full transition-colors whitespace-nowrap min-h-[34px] sm:min-h-[28px] ${
+                className={`px-3 py-1 text-xs sm:text-[11px] rounded-full transition-colors whitespace-nowrap min-h-[40px] sm:min-h-[28px] ${
                   dayFilter === 'all'
                     ? 'bg-[#F0C975]/20 text-[#F5D68E] font-medium'
                     : 'text-[#A6B0C3] hover:text-[#F6F0E4]'
@@ -480,7 +480,7 @@ export function LogPanel({
                   key={d}
                   type="button"
                   onClick={() => setDayFilter(d)}
-                  className={`px-2.5 py-1 text-[11px] font-mono-tabular rounded-full transition-colors whitespace-nowrap min-h-[34px] sm:min-h-[28px] ${
+                  className={`px-3 py-1 text-xs sm:text-[11px] font-mono-tabular rounded-full transition-colors whitespace-nowrap min-h-[40px] sm:min-h-[28px] ${
                     dayFilter === d
                       ? 'bg-[#F0C975]/20 text-[#F5D68E] font-medium'
                       : 'text-[#A6B0C3] hover:text-[#F6F0E4]'
@@ -492,33 +492,33 @@ export function LogPanel({
             </div>
 
             {/* Utility buttons */}
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 flex-wrap">
               {hasAnyThought && (
                 <button
                   type="button"
                   aria-pressed={showThoughts}
                   onClick={() => setShowThoughts((v) => !v)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] transition-colors whitespace-nowrap min-h-[34px] sm:min-h-[28px] ${
+                  className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs sm:text-[11px] transition-colors whitespace-nowrap min-h-[40px] sm:min-h-[28px] ${
                     showThoughts ? 'bg-[#F0C975]/18 text-[#F5D68E]' : 'text-[#A6B0C3] hover:text-[#F6F0E4]'
                   }`}
                 >
-                  {showThoughts ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                  {showThoughts ? <Eye className="w-3.5 h-3.5 sm:w-3 sm:h-3" /> : <EyeOff className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
                   <span>心の声</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'))}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] text-[#C8D0DF] hover:text-[#F6F0E4] min-h-[34px] sm:min-h-[28px]"
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs sm:text-[11px] text-[#C8D0DF] hover:text-[#F6F0E4] min-h-[40px] sm:min-h-[28px]"
               >
-                <ArrowDownUp className="w-3 h-3" />
+                <ArrowDownUp className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                 <span>{sortOrder === 'asc' ? '古い順' : '新しい順'}</span>
               </button>
               <button
                 type="button"
                 onClick={scrollToTop}
                 aria-label="先頭へ移動"
-                className="p-1.5 rounded-full text-[#A6B0C3] hover:text-[#F6F0E4] min-w-[32px] min-h-[32px] flex items-center justify-center"
+                className="p-2 rounded-full text-[#A6B0C3] hover:text-[#F6F0E4] min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] flex items-center justify-center"
               >
                 <ArrowUp className="w-3.5 h-3.5" />
               </button>
@@ -526,9 +526,9 @@ export function LogPanel({
                 type="button"
                 onClick={handleExport}
                 aria-label="テキスト保存"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] text-[#C8D0DF] hover:text-[#F6F0E4] min-h-[34px] sm:min-h-[28px]"
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs sm:text-[11px] text-[#C8D0DF] hover:text-[#F6F0E4] min-h-[40px] sm:min-h-[28px]"
               >
-                <Download className="w-3 h-3" />
+                <Download className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                 <span>{savedNotice ? '完了' : '保存'}</span>
               </button>
             </div>

@@ -131,7 +131,11 @@ export function TitleScreen({
   const [showRoomPicker, setShowRoomPicker] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showCloudMenu, setShowCloudMenu] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+  );
   const cloudMenuRef = useRef<HTMLDivElement | null>(null);
+  const advancedPanelRef = useRef<HTMLDivElement | null>(null);
 
   const currentPreset = VILLAGE_PRESETS[villagePreset];
   const currentModeOption = MODE_OPTIONS.find((m) => m.id === matchMode) ?? MODE_OPTIONS[0];
@@ -148,13 +152,31 @@ export function TitleScreen({
   ].filter(Boolean).length;
 
   useEffect(() => {
-    if (!showRoster && !showRoomPicker && !showCloudMenu) return;
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    if (!showAdvanced || isMobileViewport) return;
+    const timer = window.setTimeout(() => {
+      advancedPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [showAdvanced, isMobileViewport]);
+
+  useEffect(() => {
+    if (!showRoster && !showRoomPicker && !showCloudMenu && !(showAdvanced && isMobileViewport)) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         if (showCloudMenu) setShowCloudMenu(false);
         else if (showRoomPicker) setShowRoomPicker(false);
         else if (showRoster) setShowRoster(false);
+        else if (showAdvanced && isMobileViewport) setShowAdvanced(false);
       }
     };
     const onPointerDown = (e: MouseEvent) => {
@@ -168,7 +190,7 @@ export function TitleScreen({
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('mousedown', onPointerDown);
     };
-  }, [showRoster, showRoomPicker, showCloudMenu]);
+  }, [showRoster, showRoomPicker, showCloudMenu, showAdvanced, isMobileViewport]);
 
   const canRunLive =
     matchMode === 'all_versus'
@@ -187,37 +209,152 @@ export function TitleScreen({
                 ? providerStatus.googleConfigured
                 : providerStatus.openrouterConfigured;
 
+  const renderAdvancedSettingsBody = (mobileSheet: boolean) => (
+    <div className={mobileSheet ? 'space-y-5' : 'space-y-4'}>
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#D8D0C0]">
+          <span className="font-medium">AIモデルの集め方</span>
+          <span className="font-mono-tabular text-[#F0C975]">
+            {uniqueModelCount}モデル · {uniqueFamilyCount}系統
+          </span>
+        </div>
+        <div
+          className="flex flex-wrap items-center gap-2"
+          role="group"
+          aria-label="モデルの接続窓口編成"
+        >
+          {MODE_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => onChangeMatchMode(opt.id)}
+              aria-pressed={matchMode === opt.id}
+              title={opt.hint}
+              className={`px-3.5 py-2 text-xs font-medium rounded-full transition-colors whitespace-nowrap ${
+                mobileSheet ? 'min-h-[42px]' : 'min-h-[30px] py-1.5 px-3'
+              } ${
+                matchMode === opt.id
+                  ? 'bg-[#F0C975] text-[#141008]'
+                  : 'bg-[#1A2030] text-[#C8D0DF] hover:text-[#F6F0E4]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <p className="text-[11.5px] leading-relaxed text-[#A6B0C3]">{currentModeOption.hint}</p>
+      </div>
+
+      <div className={mobileSheet ? 'grid grid-cols-1 gap-4 pt-3 border-t border-[#F6F0E4]/10' : 'flex flex-col sm:flex-row sm:items-center gap-3'}>
+        <div className="space-y-1.5">
+          <div className="text-xs font-medium text-[#D8D0C0]">昼の議論周回</div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {DISCUSSION_ROUND_OPTIONS.map((rounds) => (
+              <button
+                key={rounds}
+                type="button"
+                onClick={() => onChangeDiscussionRounds(rounds)}
+                aria-pressed={maxDiscussionRounds === rounds}
+                className={`px-3.5 text-xs font-medium rounded-full transition-colors whitespace-nowrap ${
+                  mobileSheet ? 'min-h-[42px]' : 'min-h-[30px] py-1.5 px-3'
+                } ${
+                  maxDiscussionRounds === rounds
+                    ? 'bg-[#F0C975]/22 text-[#F5D68E] shadow-[inset_0_0_0_1px_rgba(240,201,117,0.45)]'
+                    : 'bg-[#1A2030] text-[#A6B0C3] hover:text-[#F6F0E4]'
+                }`}
+              >
+                {rounds}周
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="text-xs font-medium text-[#D8D0C0]">制限時間</div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {DISCUSSION_TIME_OPTIONS.map((sec) => (
+              <button
+                key={sec}
+                type="button"
+                onClick={() => onChangeDiscussionTimeLimit(sec)}
+                aria-pressed={discussionTimeLimitSec === sec}
+                className={`px-3 text-xs font-medium font-mono-tabular rounded-full transition-colors whitespace-nowrap ${
+                  mobileSheet ? 'min-h-[42px]' : 'min-h-[30px] py-1.5 px-2.5'
+                } ${
+                  discussionTimeLimitSec === sec
+                    ? 'bg-[#F0C975]/22 text-[#F5D68E] shadow-[inset_0_0_0_1px_rgba(240,201,117,0.45)]'
+                    : 'bg-[#1A2030] text-[#A6B0C3] hover:text-[#F6F0E4]'
+                }`}
+              >
+                {sec}秒
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className={`flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-[#F6F0E4]/10`}>
+        <button
+          type="button"
+          aria-pressed={autoSkipOnError}
+          onClick={() => onChangeAutoSkipOnError(!autoSkipOnError)}
+          className={`px-3.5 py-2 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+            mobileSheet ? 'min-h-[44px]' : 'min-h-[32px] py-1.5 px-3'
+          } ${
+            autoSkipOnError
+              ? 'bg-[#4EC4BA]/20 text-[#9BE6DF]'
+              : 'bg-[#1A2030] text-[#A6B0C3]'
+          }`}
+        >
+          エラー自動スキップ: {autoSkipOnError ? 'ON' : 'OFF'}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (mobileSheet) setShowAdvanced(false);
+            setShowRoster(true);
+          }}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium text-[#F5D68E] bg-[#F0C975]/12 hover:bg-[#F0C975]/22 transition-colors whitespace-nowrap ${
+            mobileSheet ? 'min-h-[44px]' : 'min-h-[32px] py-1.5 px-3'
+          }`}
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>配席を個別に編集</span>
+        </button>
+      </div>
+    </div>
+  );
+
   return (
-    <main className="relative min-h-[100dvh] w-full overflow-x-hidden flex flex-col justify-between bg-[#0B0D14]">
-      {/* Vivid full-bleed moonlit village key-art (let it breathe!) */}
-      <img
-        src="/src/assets/images/title_moonlit_village_1798693568300.jpg"
-        alt="月明かりの村議会広場"
-        referrerPolicy="no-referrer"
-        className="absolute inset-0 w-full h-full object-cover object-center scale-[1.03] brightness-110 contrast-[1.05] pointer-events-none select-none"
-      />
-      {/* Warm golden moon/lantern atmospheric accent instead of muddy dark veil */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 pointer-events-none"
-        style={{
-          background:
-            'radial-gradient(circle at 28% 18%, rgba(240, 201, 117, 0.16), transparent 46%), radial-gradient(circle at 82% 72%, rgba(232, 145, 58, 0.14), transparent 42%)',
-        }}
-      />
-      {/* Directional cinema scrim: readable text left/bottom while preserving vivid moon & lantern village */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 bg-gradient-to-t from-[#080A11]/95 via-[#0B0E17]/62 to-[#090C14]/30 sm:bg-gradient-to-r sm:from-[#080B12]/90 sm:via-[#0A0D16]/54 sm:to-[#0A0D16]/12 pointer-events-none"
-      />
+    <main className="relative min-h-[100dvh] w-full flex flex-col justify-between bg-[#0B0D14]">
+      {/* Fixed full-bleed backdrop layer (never traps scroll or clips on iOS Safari!) */}
+      <div className="fixed inset-0 overflow-hidden pointer-events-none select-none z-0" aria-hidden="true">
+        <img
+          src="/src/assets/images/title_moonlit_village_1798693568300.jpg"
+          alt=""
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover object-center scale-[1.03] brightness-110 contrast-[1.05]"
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(circle at 28% 18%, rgba(240, 201, 117, 0.16), transparent 46%), radial-gradient(circle at 82% 72%, rgba(232, 145, 58, 0.14), transparent 42%)',
+          }}
+        />
+        <div
+          className="absolute inset-0 bg-gradient-to-t from-[#080A11]/95 via-[#0B0E17]/62 to-[#090C14]/30 sm:bg-gradient-to-r sm:from-[#080B12]/90 sm:via-[#0A0D16]/54 sm:to-[#0A0D16]/12"
+        />
+      </div>
 
       {/* Frameless Top Utility Bar */}
-      <header className="relative z-10 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-10 lg:px-16 pt-4 sm:pt-7">
-        <span className="font-display text-sm sm:text-lg font-bold tracking-[0.08em] sm:tracking-[0.12em] text-[#F5D68E] drop-shadow-[0_2px_12px_rgba(0,0,0,0.6)] whitespace-nowrap shrink-0">
+      <header className="relative z-20 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-10 lg:px-16 pt-2.5 sm:pt-7">
+        <span className="font-display text-sm sm:text-lg font-bold tracking-[0.06em] sm:tracking-[0.12em] text-[#F5D68E] drop-shadow-[0_2px_12px_rgba(0,0,0,0.6)] whitespace-nowrap shrink-0">
           月下人狼
         </span>
 
-        <nav aria-label="サブメニュー" className="flex items-center gap-1 sm:gap-6 min-w-0">
+        <nav aria-label="サブメニュー" className="flex items-center gap-0.5 sm:gap-6 min-w-0">
           <button
             type="button"
             onClick={onOpenSimulation}
@@ -267,6 +404,15 @@ export function TitleScreen({
               <span className="sm:hidden font-mono-tabular">{archiveCount}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setShowAdvanced(true)}
+            aria-label="詳細設定を開く"
+            className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-full text-[#F6F0E4]/90 hover:text-[#F5D68E] hover:bg-[#F6F0E4]/10 transition-colors shrink-0 drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]"
+          >
+            <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+          </button>
 
           <button
             type="button"
@@ -386,32 +532,34 @@ export function TitleScreen({
       )}
 
       {/* Main Open-Air Cinema Stage */}
-      <div className="relative z-10 flex-1 flex items-end sm:items-center px-5 sm:px-12 lg:px-16 pt-20 sm:pt-8 pb-6 sm:py-10">
-        <div className="w-full max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-[minmax(0,580px)_minmax(0,360px)] gap-10 lg:gap-16 items-end lg:items-center justify-between">
+      <div className="relative z-10 flex-1 flex items-start sm:items-center px-4 sm:px-12 lg:px-16 pt-4 sm:pt-8 pb-6 sm:py-10">
+        <div className="w-full max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-[minmax(0,580px)_minmax(0,360px)] gap-6 lg:gap-16 items-start lg:items-center justify-between">
           {/* Left: Frameless Hero Typography + Clean Room Tiles + Luminous Gold CTA */}
-          <div className="w-full flex flex-col gap-6 sm:gap-7">
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center gap-3 text-xs tracking-[0.2em] text-[#F0C975]">
-                <span className="inline-block w-8 h-px bg-[#F0C975]/70" aria-hidden="true" />
+          <div className="w-full flex flex-col gap-4 sm:gap-7">
+            <div className="flex flex-col gap-1.5 sm:gap-3">
+              <div className="flex items-center gap-2.5 sm:gap-3 text-[11px] sm:text-xs tracking-[0.18em] sm:tracking-[0.2em] text-[#F0C975]">
+                <span className="inline-block w-6 sm:w-8 h-px bg-[#F0C975]/70" aria-hidden="true" />
                 <span>AI推理観戦シアター</span>
               </div>
 
-              <h1 className="font-display text-5xl sm:text-7xl font-bold tracking-[0.06em] text-[#F9F4E8] leading-[1.08] drop-shadow-[0_6px_28px_rgba(0,0,0,0.65)] [text-wrap:balance]">
+              <h1 className="font-display text-4xl sm:text-7xl font-bold tracking-[0.06em] text-[#F9F4E8] leading-[1.08] drop-shadow-[0_6px_28px_rgba(0,0,0,0.65)] [text-wrap:balance]">
                 月下人狼
               </h1>
-              <p className="text-[14px] sm:text-[15.5px] leading-relaxed text-[#E7E0D2] max-w-md drop-shadow-[0_2px_10px_rgba(0,0,0,0.7)] [text-wrap:balance]">
-                多彩なAIモデルが6〜12人の村で騙し合い、議論し合う観戦型人狼。
+              <p className="text-[13px] sm:text-[15.5px] leading-relaxed text-[#E7E0D2] max-w-md drop-shadow-[0_2px_10px_rgba(0,0,0,0.7)]">
+                多彩なAIモデルが6〜12人の村で
+                <span className="inline-block">騙し合い、</span>
+                <span className="inline-block">議論し合う観戦型人狼。</span>
               </p>
             </div>
 
             {/* Room Selection: Clean underline / tonal tiles (no nested dark boxes!) */}
-            <div className="flex flex-col gap-2.5 w-full max-w-lg">
+            <div className="flex flex-col gap-2 w-full max-w-lg">
               <div className="flex items-center justify-between gap-2 text-xs text-[#E7E0D2]">
                 <span className="font-medium tracking-wide">舞台を選ぶ</span>
                 <button
                   type="button"
                   onClick={() => setShowRoomPicker(true)}
-                  className="inline-flex items-center gap-1.5 text-[#F5D68E] hover:text-[#FFE7B0] transition-colors whitespace-nowrap font-medium min-h-[44px] sm:min-h-0 px-1 -mr-1"
+                  className="inline-flex items-center gap-1.5 text-[#F5D68E] hover:text-[#FFE7B0] transition-colors whitespace-nowrap font-medium min-h-[40px] sm:min-h-0 px-1 -mr-1"
                 >
                   <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>全{VILLAGE_PRESET_LIST.length}種の一覧</span>
@@ -432,7 +580,7 @@ export function TitleScreen({
                       type="button"
                       onClick={() => onChangeVillagePreset(id)}
                       aria-pressed={active}
-                      className={`relative px-3 py-2.5 text-left rounded-xl transition-all whitespace-nowrap min-h-[54px] sm:min-h-[52px] backdrop-blur-md ${
+                      className={`relative px-3 py-2 text-left rounded-xl transition-all whitespace-nowrap min-h-[48px] sm:min-h-[52px] backdrop-blur-md ${
                         active
                           ? 'bg-[#F0C975]/20 text-[#FFF4D6] shadow-[inset_0_-2px_0_#F0C975,0_8px_24px_rgba(240,201,117,0.14)]'
                           : 'bg-[#0C0F17]/52 text-[#C8D0DF] hover:bg-[#161C2A]/70 hover:text-[#F6F0E4]'
@@ -449,20 +597,27 @@ export function TitleScreen({
                 })}
               </div>
 
-              <p className="text-[12px] text-[#EDE7DA] leading-relaxed bg-[#090C14]/70 backdrop-blur-md rounded-lg px-3 py-1.5 w-fit max-w-full">
-                {currentPreset.label} — {currentPreset.summary}
+              <p className="text-[11.5px] sm:text-[12px] text-[#EDE7DA] leading-relaxed bg-[#090C14]/70 backdrop-blur-md rounded-lg px-3 py-1.5 w-fit max-w-full flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                <span className="font-medium shrink-0">{currentPreset.label}</span>
+                <span className="text-[#F6F0E4]/35" aria-hidden="true">—</span>
+                {currentPreset.summary.split(' · ').map((token, idx) => (
+                  <span key={token} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    {idx > 0 && <span className="text-[#F6F0E4]/30" aria-hidden="true">·</span>}
+                    <span>{token}</span>
+                  </span>
+                ))}
               </p>
 
               {/* Mobile-first compact cast summary trigger */}
               <button
                 type="button"
                 onClick={() => setShowRoster(true)}
-                className="lg:hidden inline-flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#0B0E17]/78 backdrop-blur-md text-xs text-[#F6F0E4] min-h-[44px]"
+                className="lg:hidden inline-flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[#0B0E17]/78 backdrop-blur-md text-xs text-[#F6F0E4] min-h-[42px]"
               >
-                <span className="font-mono-tabular">
+                <span className="font-mono-tabular truncate">
                   {seats.length}名 · {uniqueModelCount}モデル（{uniqueFamilyCount}系統）同卓
                 </span>
-                <span className="text-[#F5D68E] font-medium shrink-0">編成を見る →</span>
+                <span className="text-[#F5D68E] font-medium shrink-0 whitespace-nowrap">編成を見る →</span>
               </button>
             </div>
 
@@ -530,7 +685,7 @@ export function TitleScreen({
                 <span>
                   {activeSimProgress?.running
                     ? `一括模擬戦 実行中（${activeSimProgress.done}/${activeSimProgress.total}戦）— 進捗を見る`
-                    : '一括並列シミュレーション（10戦 · 3並列 / JSON自動記録）'}
+                    : '一括並列シミュレーション（1戦〜・自動保存）'}
                 </span>
               </button>
             </div>
@@ -545,7 +700,7 @@ export function TitleScreen({
               </div>
             )}
 
-            {/* Whisper-quiet Progressive Disclosure Trigger (no heavy box!) */}
+            {/* Whisper-quiet Progressive Disclosure Trigger (opens bottom sheet on mobile, inline on desktop!) */}
             <div className="max-w-lg">
               <button
                 type="button"
@@ -561,8 +716,9 @@ export function TitleScreen({
                     {currentModeOption.label} · {maxDiscussionRounds}周 · {discussionTimeLimitSec}秒
                   </span>
                 </div>
-                <span className="shrink-0 text-[#F0C975]">
-                  {showAdvanced ? (
+                <span className="shrink-0 text-[#F0C975] inline-flex items-center gap-1 text-[11px] font-medium">
+                  <span className="lg:hidden">開く</span>
+                  {showAdvanced && !isMobileViewport ? (
                     <ChevronUp className="w-4 h-4" aria-hidden="true" />
                   ) : (
                     <ChevronDown className="w-4 h-4" aria-hidden="true" />
@@ -570,103 +726,12 @@ export function TitleScreen({
                 </span>
               </button>
 
-              {showAdvanced && (
-                <div className="mt-2 rounded-2xl bg-[#0D111A]/88 backdrop-blur-lg p-4 space-y-4">
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#D8D0C0]">
-                      <span>AIモデルの集め方</span>
-                      <span className="font-mono-tabular text-[#F0C975]">
-                        {uniqueModelCount}モデル · {uniqueFamilyCount}系統
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="モデルの接続窓口編成">
-                      {MODE_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => onChangeMatchMode(opt.id)}
-                          aria-pressed={matchMode === opt.id}
-                          title={opt.hint}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-full transition-colors whitespace-nowrap min-h-[38px] sm:min-h-[30px] ${
-                            matchMode === opt.id
-                              ? 'bg-[#F0C975] text-[#141008]'
-                              : 'bg-[#1A2030] text-[#C8D0DF] hover:text-[#F6F0E4]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="text-[11px] text-[#A6B0C3]">{currentModeOption.hint}</p>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                    <div className="space-y-1">
-                      <div className="text-[11px] text-[#D8D0C0]">昼の議論周回</div>
-                      <div className="inline-flex items-center gap-1">
-                        {DISCUSSION_ROUND_OPTIONS.map((rounds) => (
-                          <button
-                            key={rounds}
-                            type="button"
-                            onClick={() => onChangeDiscussionRounds(rounds)}
-                            aria-pressed={maxDiscussionRounds === rounds}
-                            className={`px-3 py-1.5 text-xs font-medium rounded-full transition-colors whitespace-nowrap min-h-[38px] sm:min-h-[30px] ${
-                              maxDiscussionRounds === rounds
-                                ? 'bg-[#F0C975]/22 text-[#F5D68E]'
-                                : 'bg-[#1A2030] text-[#A6B0C3] hover:text-[#F6F0E4]'
-                            }`}
-                          >
-                            {rounds}周
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="text-[11px] text-[#D8D0C0]">制限時間</div>
-                      <div className="inline-flex items-center gap-1">
-                        {DISCUSSION_TIME_OPTIONS.map((sec) => (
-                          <button
-                            key={sec}
-                            type="button"
-                            onClick={() => onChangeDiscussionTimeLimit(sec)}
-                            aria-pressed={discussionTimeLimitSec === sec}
-                            className={`px-2.5 py-1.5 text-xs font-medium font-mono-tabular rounded-full transition-colors whitespace-nowrap min-h-[38px] sm:min-h-[30px] ${
-                              discussionTimeLimitSec === sec
-                                ? 'bg-[#F0C975]/22 text-[#F5D68E]'
-                                : 'bg-[#1A2030] text-[#A6B0C3] hover:text-[#F6F0E4]'
-                            }`}
-                          >
-                            {sec}秒
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F6F0E4]/10">
-                    <button
-                      type="button"
-                      aria-pressed={autoSkipOnError}
-                      onClick={() => onChangeAutoSkipOnError(!autoSkipOnError)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap min-h-[38px] sm:min-h-[32px] ${
-                        autoSkipOnError
-                          ? 'bg-[#4EC4BA]/20 text-[#9BE6DF]'
-                          : 'bg-[#1A2030] text-[#A6B0C3]'
-                      }`}
-                    >
-                      エラー自動スキップ: {autoSkipOnError ? 'ON' : 'OFF'}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowRoster(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-[#F5D68E] bg-[#F0C975]/12 hover:bg-[#F0C975]/22 transition-colors whitespace-nowrap min-h-[38px] sm:min-h-[32px]"
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>配席を個別に編集</span>
-                    </button>
-                  </div>
+              {showAdvanced && !isMobileViewport && (
+                <div
+                  ref={advancedPanelRef}
+                  className="mt-2 scroll-mb-8 rounded-2xl bg-[#0D111A]/88 backdrop-blur-lg p-4 border border-[#F6F0E4]/10"
+                >
+                  {renderAdvancedSettingsBody(false)}
                 </div>
               )}
             </div>
@@ -851,6 +916,7 @@ export function TitleScreen({
                 <button
                   type="button"
                   onClick={() => onChangeMatchMode(matchMode)}
+                  aria-label="自動再編成"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium text-[#F5D68E] bg-[#F0C975]/14 hover:bg-[#F0C975]/24 transition-colors whitespace-nowrap min-h-[44px] sm:min-h-[36px]"
                 >
                   <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
@@ -905,7 +971,7 @@ export function TitleScreen({
                       id={`seat-model-${seat.seatIndex}`}
                       value={seat.modelId}
                       onChange={(e) => onUpdateSeatModel(seat.seatIndex, e.target.value)}
-                      className="w-full rounded-lg border border-[#F6F0E4]/14 bg-[#0D1018] px-2.5 py-2.5 sm:py-2 text-xs text-[#F6F0E4] focus:outline-2 focus:outline-[#F0C975] min-h-[44px] sm:min-h-0"
+                      className="w-full rounded-lg border border-[#F6F0E4]/14 bg-[#0D1018] pl-3 pr-9 py-2.5 sm:py-2 text-base sm:text-xs text-[#F6F0E4] focus:outline-2 focus:outline-[#F0C975] min-h-[44px] sm:min-h-0"
                     >
                       {pool.map((model) => (
                         <option key={model.id} value={model.id}>
@@ -919,11 +985,62 @@ export function TitleScreen({
               </div>
             </div>
 
-            <div className="px-4 sm:px-6 py-3.5 border-t border-[#F6F0E4]/10 flex justify-end shrink-0">
+            <div className="px-4 sm:px-6 py-3.5 border-t border-[#F6F0E4]/10 flex justify-end shrink-0 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
               <button
                 type="button"
                 onClick={() => setShowRoster(false)}
                 className="px-7 py-2.5 rounded-full text-xs font-bold bg-[#F0C975] text-[#141008] hover:brightness-105 transition-all min-h-[44px] sm:min-h-[38px]"
+              >
+                完了
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Detailed Settings Bottom Sheet */}
+      {showAdvanced && isMobileViewport && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col justify-end bg-[#05070C]/80 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mobile-settings-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAdvanced(false);
+          }}
+        >
+          <div className="max-h-[88dvh] w-full rounded-t-3xl border-t border-[#F6F0E4]/16 bg-[#111520] shadow-2xl flex flex-col overflow-hidden animate-soft-rise">
+            <div className="flex flex-col items-center pt-2.5 pb-3 px-4 border-b border-[#F6F0E4]/10 shrink-0">
+              <span className="w-10 h-1 rounded-full bg-[#F6F0E4]/25 mb-2.5" aria-hidden="true" />
+              <div className="w-full flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 id="mobile-settings-title" className="font-display text-base font-bold text-[#F6F0E4]">
+                    詳細設定（モデル・進行ルール）
+                  </h2>
+                  <p className="text-[11px] font-mono-tabular text-[#A6B0C3] mt-0.5 truncate">
+                    {currentModeOption.label} · {maxDiscussionRounds}周 · {discussionTimeLimitSec}秒
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced(false)}
+                  aria-label="詳細設定を閉じる"
+                  className="p-2 rounded-full text-[#A6B0C3] hover:text-[#F6F0E4] hover:bg-[#F6F0E4]/10 transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto log-scroll p-4">
+              {renderAdvancedSettingsBody(true)}
+            </div>
+
+            <div className="px-4 pt-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] border-t border-[#F6F0E4]/10 bg-[#0D111A] shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowAdvanced(false)}
+                className="w-full h-12 rounded-full text-sm font-bold bg-[#F0C975] text-[#141008] hover:brightness-105 transition-all"
               >
                 完了
               </button>

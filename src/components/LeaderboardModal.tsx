@@ -306,7 +306,7 @@ export function LeaderboardModal({
                 <button
                   type="button"
                   onClick={onOpenSimulation}
-                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 h-8 rounded-full text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 border ${
+                  className={`inline-flex items-center gap-1.5 px-3 sm:px-3 min-h-[38px] sm:h-8 rounded-full text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 border ${
                     activeSimProgress?.running
                       ? 'bg-[#F0C975]/18 border-[#F0C975]/45 text-[#F5D68E]'
                       : 'bg-[#1C2436] border-[#F2ECE0]/14 text-[#E7E0D2] hover:border-[#F0C975]/45 hover:text-[#F5D68E]'
@@ -328,26 +328,6 @@ export function LeaderboardModal({
                       : '模擬戦'}
                   </span>
                 </button>
-              )}
-
-              {tab !== 'history' && summary.totalLiveMatches > 0 && (
-                <div className="sm:hidden">
-                  <label htmlFor="mobile-provider-filter" className="sr-only">
-                    窓口で絞り込み
-                  </label>
-                  <select
-                    id="mobile-provider-filter"
-                    value={providerFilter}
-                    onChange={(e) => setProviderFilter(e.target.value as ProviderFilter)}
-                    className="h-8 rounded-full bg-[#1C2436] border border-[#F2ECE0]/14 px-2.5 text-[11px] text-[#F6F0E4] focus:outline-none focus:ring-1 focus:ring-[#DFC48C]"
-                  >
-                    {PROVIDER_FILTER_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
               )}
 
               <button
@@ -437,6 +417,31 @@ export function LeaderboardModal({
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Mobile Touch-Friendly Provider Filter Chips (zero iOS auto-zoom!) */}
+          {summary.totalLiveMatches > 0 && tab !== 'history' && (
+            <div
+              role="group"
+              aria-label="接続窓口で絞り込み（モバイル）"
+              className="sm:hidden px-3 pb-2 flex items-center gap-1.5 overflow-x-auto"
+            >
+              {PROVIDER_FILTER_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={providerFilter === opt.id}
+                  onClick={() => setProviderFilter(opt.id)}
+                  className={`shrink-0 px-3 min-h-[36px] rounded-full text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                    providerFilter === opt.id
+                      ? 'bg-[#F0C975]/20 text-[#F5D68E] shadow-[inset_0_0_0_1px_rgba(240,201,117,0.5)]'
+                      : 'bg-[#192030] text-[#CBD5E1]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           )}
         </header>
@@ -657,7 +662,7 @@ export function LeaderboardModal({
                       type="button"
                       onClick={() => void loadProviderHealth()}
                       disabled={refreshingHealth}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] text-[#C8D0DF] hover:text-[#F6F0E4] bg-[#1D2638] hover:bg-[#263249] transition-colors disabled:opacity-50 whitespace-nowrap"
+                      className="inline-flex items-center gap-1 px-3 min-h-[38px] sm:min-h-[30px] rounded-full text-[11px] text-[#C8D0DF] hover:text-[#F6F0E4] bg-[#1D2638] hover:bg-[#263249] transition-colors disabled:opacity-50 whitespace-nowrap"
                     >
                       <RefreshCw className={`w-3 h-3 ${refreshingHealth ? 'animate-spin' : ''}`} aria-hidden="true" />
                       <span>状態更新</span>
@@ -730,7 +735,7 @@ export function LeaderboardModal({
                                 type="button"
                                 onClick={() => void handleCheckProvider(p.id)}
                                 disabled={isChecking}
-                                className="text-[10.5px] font-medium text-[#F5D68E] hover:underline disabled:opacity-50 whitespace-nowrap"
+                                className="px-3 min-h-[36px] sm:min-h-0 sm:px-1.5 rounded-full text-[11px] sm:text-[10.5px] font-medium text-[#F5D68E] bg-[#F0C975]/12 sm:bg-transparent hover:underline disabled:opacity-50 whitespace-nowrap"
                               >
                                 {isChecking ? '確認中…' : '疎通テスト'}
                               </button>
@@ -1146,7 +1151,7 @@ export function LeaderboardModal({
                         type="button"
                         aria-pressed={sortKey === opt.id}
                         onClick={() => setSortKey(opt.id)}
-                        className={`px-2.5 h-8 sm:h-7 rounded-md transition-colors whitespace-nowrap ${
+                        className={`px-3 min-h-[40px] sm:min-h-[28px] rounded-md transition-colors whitespace-nowrap ${
                           sortKey === opt.id
                             ? 'bg-[#253042] text-[#F5D68E] font-medium'
                             : 'text-[#A8B4C9] hover:text-[#F6F0E4]'

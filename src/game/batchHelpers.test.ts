@@ -5,10 +5,12 @@ import {
   buildBatchSeats,
   computeMatchPhaseStep,
   computeMatchProgressPercent,
+  countModelAppearances,
   estimateBatchEtaMs,
   formatBytesCompact,
   formatDurationCompact,
   formatEtaClockTime,
+  makeModelCountKey,
   resolveAvailableProviders,
   resolveBatchPresetForMatch,
   validateBatchConfig,
@@ -95,6 +97,68 @@ test('buildBatchSeats rotates starting providers across matches and fills reques
   assert.equal(seatsB.length, 6);
   assert.equal(seatsA[0].provider, 'openrouter');
   assert.equal(seatsB[0].provider, 'nvidia');
+});
+
+test('countModelAppearances ignores replays and buildBatchSeats balances least-played models with reservations', () => {
+  const counts = countModelAppearances([
+    {
+      source: 'replay',
+      players: [{ provider: 'google', modelId: 'gemma-4-31b-it' }],
+    },
+    {
+      source: 'live',
+      players: [
+        { provider: 'cloudflare', modelId: '@cf/meta/llama-3.1-8b-instruct-fast' },
+        { provider: 'cloudflare', modelId: '@cf/meta/llama-3.1-8b-instruct-fast' },
+        { provider: 'openrouter', modelId: 'openrouter/free' },
+      ],
+    },
+  ]);
+  assert.equal(counts[makeModelCountKey('google', 'gemma-4-31b-it')] ?? 0, 0);
+  assert.equal(counts[makeModelCountKey('cloudflare', '@cf/meta/llama-3.1-8b-instruct-fast')], 2);
+  assert.equal(counts[makeModelCountKey('openrouter', 'openrouter/free')], 1);
+
+  const skewedCounts: Record<string, number> = {
+    [makeModelCountKey('openrouter', 'openrouter/free')]: 15,
+    [makeModelCountKey('openrouter', 'liquid/lfm-3-1.7b:free')]: 14,
+    [makeModelCountKey('openrouter', 'particle-ai/particle-1:free')]: 10,
+    [makeModelCountKey('openrouter', 'z-ai/glm-5.3:free')]: 10,
+    [makeModelCountKey('openrouter', 'nvidia/nemotron-3.5-lightning:free')]: 10,
+    [makeModelCountKey('openrouter', 'recursive/flint-v1.1:free')]: 1,
+    [makeModelCountKey('google', 'gemma-4-31b-it')]: 2,
+    [makeModelCountKey('google', 'gemma-4-26b-a4b-it')]: 2,
+    [makeModelCountKey('cloudflare', '@cf/meta/llama-3.1-8b-instruct-fast')]: 12,
+    [makeModelCountKey('cloudflare', '@cf/meta/llama-3.3-70b-instruct-fp8-fast')]: 12,
+    [makeModelCountKey('cloudflare', '@cf/mistralai/mistral-small-3.1-24b-instruct')]: 12,
+    [makeModelCountKey('cloudflare', '@cf/meta/llama-4-scout-17b-16e-instruct')]: 12,
+  };
+
+  const reserveCounts: Record<string, number> = {};
+  const seats1 = buildBatchSeats(['cloudflare', 'openrouter', 'google'], 6, {}, 0, {
+    modelCounts: skewedCounts,
+    reserveCounts,
+  });
+  const ids1 = new Set(seats1.map((s) => s.modelId));
+  assert.equal(ids1.size, 6);
+  assert.ok(ids1.has('recursive/flint-v1.1:free'));
+  assert.ok(ids1.has('gemma-4-31b-it'));
+  assert.ok(ids1.has('gemma-4-26b-a4b-it'));
+  assert.ok(!ids1.has('openrouter/free'));
+  assert.ok(!ids1.has('liquid/lfm-3-1.7b:free'));
+
+  // Next parallel match sees reserved counts and advances to the remaining least-played models
+  const mergedCounts = { ...skewedCounts };
+  for (const [k, v] of Object.entries(reserveCounts)) {
+    mergedCounts[k] = (mergedCounts[k] ?? 0) + v;
+  }
+  const seats2 = buildBatchSeats(['cloudflare', 'openrouter', 'google'], 6, {}, 1, {
+    modelCounts: mergedCounts,
+    reserveCounts,
+  });
+  const ids2 = new Set(seats2.map((s) => s.modelId));
+  assert.ok(!ids2.has('openrouter/free'));
+  assert.ok(!ids2.has('liquid/lfm-3-1.7b:free'));
+  assert.ok(reserveCounts[makeModelCountKey('openrouter', 'recursive/flint-v1.1:free')] === 2);
 });
 
 test('formatDurationCompact and buildBatchProgressPercent handle edge values', () => {
@@ -199,5 +263,13 @@ test('weighted batch progress and ETA work even before first match finishes', ()
 
   const clock = formatEtaClockTime(etaMs, now);
   assert.ok(clock && /^\d{2}:\d{2}頃$/.test(clock));
+
+  const cancelledPct = buildBatchProgressPercent({
+    config: snap.config,
+    completedCount: 0,
+    failedCount: 0,
+    cancelledCount: 4,
+  });
+  assert.equal(cancelledPct, 0);
 });
 

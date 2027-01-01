@@ -108,6 +108,9 @@ export interface BatchJobSnapshot {
   matches: BatchMatchProgress[];
   recentEvents: BatchEventEntry[];
   warningMessage: string | null;
+  cancelRequested?: boolean;
+  resumeCount?: number;
+  resumedAt?: number | null;
 }
 
 export interface BatchSummaryListItem {
@@ -123,4 +126,5 @@ export interface BatchSummaryListItem {
   savedCount: number;
   wins: { village: number; werewolf: number; fox: number };
   summaryFileName: string;
+  config?: Partial<BatchSimulationConfig>;
 }

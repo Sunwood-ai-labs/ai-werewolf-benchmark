@@ -7,13 +7,13 @@
       "state": "ok",
       "errorCode": null,
       "message": null,
-      "okCountToday": 39,
+      "okCountToday": 75,
       "rateLimitCountToday": 0,
       "errorCountToday": 0,
-      "lastSuccessAt": 1798804620787,
+      "lastSuccessAt": 1798813096964,
       "lastErrorAt": null,
       "resetAt": null,
-      "updatedAt": 1798804620787
+      "updatedAt": 1798813096964
     },
     "openrouter": {
       "provider": "openrouter",
@@ -21,13 +21,13 @@
       "state": "error",
       "errorCode": "TIMEOUT",
       "message": "openrouter の応答がタイムアウトしました。",
-      "okCountToday": 27,
-      "rateLimitCountToday": 1,
-      "errorCountToday": 9,
-      "lastSuccessAt": 1798802381026,
-      "lastErrorAt": 1798802411508,
+      "okCountToday": 51,
+      "rateLimitCountToday": 3,
+      "errorCountToday": 37,
+      "lastSuccessAt": 1798812958627,
+      "lastErrorAt": 1798813118968,
       "resetAt": null,
-      "updatedAt": 1798802411508
+      "updatedAt": 1798813118968
     },
     "nvidia": {
       "provider": "nvidia",
@@ -35,27 +35,27 @@
       "state": "ok",
       "errorCode": null,
       "message": null,
-      "okCountToday": 32,
+      "okCountToday": 71,
       "rateLimitCountToday": 0,
-      "errorCountToday": 2,
-      "lastSuccessAt": 1798802397303,
-      "lastErrorAt": 1798801682743,
+      "errorCountToday": 18,
+      "lastSuccessAt": 1798813115019,
+      "lastErrorAt": 1798813071702,
       "resetAt": null,
-      "updatedAt": 1798802397303
+      "updatedAt": 1798813115019
     },
     "google": {
       "provider": "google",
       "configured": true,
-      "state": "ok",
-      "errorCode": null,
-      "message": null,
-      "okCountToday": 31,
+      "state": "error",
+      "errorCode": "TIMEOUT",
+      "message": "google の応答がタイムアウトしました。",
+      "okCountToday": 66,
       "rateLimitCountToday": 0,
-      "errorCountToday": 0,
-      "lastSuccessAt": 1798802382412,
-      "lastErrorAt": null,
+      "errorCountToday": 3,
+      "lastSuccessAt": 1798812998885,
+      "lastErrorAt": 1798813093705,
       "resetAt": null,
-      "updatedAt": 1798802382412
+      "updatedAt": 1798813093705
     }
   }
 }

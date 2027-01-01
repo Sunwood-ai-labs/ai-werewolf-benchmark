@@ -5,8 +5,20 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
-import { BatchSimulationManager } from './server/batchRunner.ts';
-import { validateBatchConfig } from './src/game/batchHelpers.ts';
+import { BatchSimulationManager, type BatchRunnerDeps } from './server/batchRunner.ts';
+import {
+  sanitizeMatchId,
+  shouldAutoResumeJob,
+  type MatchCheckpointPayload,
+  type SavedMatchFileInfo,
+} from './server/batchResume.ts';
+import {
+  PROVIDER_TIMEOUTS,
+  pickOpenRouterFallbackModel,
+  withTimeout,
+} from './server/requestTimeout.ts';
+import type { BatchJobSnapshot } from './src/game/batchTypes.ts';
+import { countModelAppearances, validateBatchConfig } from './src/game/batchHelpers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -633,7 +645,7 @@ function getGeminiClient(): GoogleGenAI | null {
   return client;
 }
 
-const OPENROUTER_MIN_INTERVAL_MS = 2800;
+const OPENROUTER_MIN_INTERVAL_MS = PROVIDER_TIMEOUTS.openrouterMinIntervalMs;
 let lastOpenRouterCallAt = 0;
 
 function sleepMs(ms: number): Promise<void> {
@@ -672,7 +684,7 @@ async function callCloudflareWorkersAi(
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${modelId}`;
   const resp = await fetch(endpoint, {
     method: 'POST',
-    signal: AbortSignal.timeout(25000),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUTS.cloudflareMs),
     headers: {
       Authorization: `Bearer ${apiToken}`,
       'Content-Type': 'application/json',
@@ -862,9 +874,12 @@ async function callOpenRouter(
 ): Promise<{ text: string; usedModel?: string }> {
   await waitForOpenRouterSlot();
   try {
-    return await callOpenRouterOnce(modelId, systemPrompt, userPrompt, 16000);
+    return await callOpenRouterOnce(modelId, systemPrompt, userPrompt, PROVIDER_TIMEOUTS.openrouterMs);
   } catch (err) {
-    const e = err as Error & { code?: string; status?: number; retryAfterMs?: number };
+    const e = err as Error & { code?: string; status?: number; retryAfterMs?: number; dailyLimit?: boolean };
+    if (e.dailyLimit) {
+      throw err;
+    }
     const isRetryable =
       e.name === 'TimeoutError' ||
       e.name === 'AbortError' ||
@@ -872,20 +887,20 @@ async function callOpenRouter(
       e.status === 502 ||
       e.status === 503 ||
       e.status === 404;
-    if (!isRetryable) {
+    const fallbackModel = pickOpenRouterFallbackModel(modelId);
+    if (!isRetryable || !fallbackModel) {
       throw err;
     }
     if (e.status === 429) {
-      await sleepMs(e.retryAfterMs && e.retryAfterMs > 0 ? e.retryAfterMs : 1500);
+      await sleepMs(e.retryAfterMs && e.retryAfterMs > 0 ? Math.min(2000, e.retryAfterMs) : 1200);
     }
-    const fallbackModel =
-      modelId === 'openrouter/free'
-        ? 'particle-ai/particle-1:free'
-        : modelId === 'particle-ai/particle-1:free'
-          ? 'liquid/lfm-3-1.7b:free'
-          : 'openrouter/free';
     await waitForOpenRouterSlot();
-    return await callOpenRouterOnce(fallbackModel, systemPrompt, userPrompt, 18000);
+    return await callOpenRouterOnce(
+      fallbackModel,
+      systemPrompt,
+      userPrompt,
+      PROVIDER_TIMEOUTS.openrouterFallbackMs
+    );
   }
 }
 
@@ -903,12 +918,16 @@ async function callGoogleAiStudio(
   }
 
   try {
-    const interaction = await client.interactions.create({
-      model: modelId,
-      system_instruction: systemPrompt,
-      input: userPrompt,
-      store: false,
-    });
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: modelId,
+        system_instruction: systemPrompt,
+        input: userPrompt,
+        store: false,
+      }),
+      PROVIDER_TIMEOUTS.googleMs,
+      'Google AI Studio'
+    );
 
     const text = (interaction.output_text ?? '').trim();
     if (!text) {
@@ -940,7 +959,8 @@ async function callGoogleAiStudio(
 async function callNvidiaNimOnce(
   modelId: string,
   systemPrompt: string,
-  userPrompt: string
+  userPrompt: string,
+  timeoutMs: number = PROVIDER_TIMEOUTS.nvidiaMs
 ): Promise<{ text: string; usedModel?: string }> {
   const apiKey = process.env.NVIDIA_API_KEY?.trim() ?? '';
   if (!apiKey) {
@@ -952,7 +972,7 @@ async function callNvidiaNimOnce(
 
   const resp = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
     method: 'POST',
-    signal: AbortSignal.timeout(28000),
+    signal: AbortSignal.timeout(timeoutMs),
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
@@ -1049,7 +1069,8 @@ async function callNvidiaNim(
     return await callNvidiaNimOnce(
       modelId,
       `${systemPrompt}\n重要: 内部思考は最小限（1〜2行）にとどめ、直ちに有効な日本語JSONのみを出力してください。`,
-      `${userPrompt}\n\n※前置き・英語の考察なしに、JSONのみを返してください。`
+      `${userPrompt}\n\n※前置き・英語の考察なしに、JSONのみを返してください。`,
+      PROVIDER_TIMEOUTS.nvidiaRetryMs
     );
   }
 }
@@ -1058,6 +1079,7 @@ const MATCHES_DATA_DIR = path.resolve(__dirname, 'data');
 const LEGACY_MATCHES_FILE_PATH = path.resolve(MATCHES_DATA_DIR, 'matches.json');
 const MATCHES_DIR = path.resolve(MATCHES_DATA_DIR, 'matches');
 const SIMULATIONS_DIR = path.resolve(MATCHES_DATA_DIR, 'simulations');
+const CHECKPOINTS_DIR = path.resolve(SIMULATIONS_DIR, 'checkpoints');
 const LATEST_SIMULATION_PATH = path.resolve(SIMULATIONS_DIR, 'latest.json');
 const MAX_SERVER_MATCHES = 500;
 const MAX_SERVER_LOGS = 800;
@@ -1252,7 +1274,7 @@ function loadBatchSummaryById(jobId: string): Record<string, unknown> | null {
   }
 }
 
-function listBatchSummaries(): Array<Record<string, unknown>> {
+function listBatchSummaries(activeRunningId: string | null = null): Array<Record<string, unknown>> {
   if (!fs.existsSync(SIMULATIONS_DIR)) return [];
   const items: Array<Record<string, unknown>> = [];
   for (const name of fs.readdirSync(SIMULATIONS_DIR)) {
@@ -1263,9 +1285,12 @@ function listBatchSummaries(): Array<Record<string, unknown>> {
       const raw = JSON.parse(fs.readFileSync(fullPath, 'utf-8')) as Record<string, unknown>;
       const config = (raw.config ?? {}) as Record<string, unknown>;
       const wins = (raw.wins ?? {}) as Record<string, unknown>;
+      const jobId = String(raw.jobId ?? '');
+      const rawStatus = String(raw.status ?? 'completed');
+      const status = rawStatus === 'running' && jobId !== activeRunningId ? 'cancelled' : rawStatus;
       items.push({
-        jobId: String(raw.jobId ?? ''),
-        status: String(raw.status ?? 'completed'),
+        jobId,
+        status,
         startedAt: Number(raw.startedAt ?? 0),
         endedAt: typeof raw.endedAt === 'number' ? raw.endedAt : null,
         totalMatches: Number(config.totalMatches ?? 0),
@@ -1280,6 +1305,24 @@ function listBatchSummaries(): Array<Record<string, unknown>> {
           fox: Number(wins.fox ?? 0),
         },
         summaryFileName: name,
+        config: {
+          totalMatches: Number(config.totalMatches ?? 1),
+          concurrency: Number(config.concurrency ?? 1),
+          ...(typeof config.villagePreset === 'string' ? { villagePreset: config.villagePreset } : {}),
+          ...(typeof config.matchMode === 'string' ? { matchMode: config.matchMode } : {}),
+          ...(typeof config.maxDiscussionRounds === 'number'
+            ? { maxDiscussionRounds: config.maxDiscussionRounds }
+            : {}),
+          ...(typeof config.discussionTimeLimitSec === 'number'
+            ? { discussionTimeLimitSec: config.discussionTimeLimitSec }
+            : {}),
+          ...(typeof config.avoidDailyLimited === 'boolean'
+            ? { avoidDailyLimited: config.avoidDailyLimited }
+            : {}),
+          ...(typeof config.autoSkipOnError === 'boolean'
+            ? { autoSkipOnError: config.autoSkipOnError }
+            : {}),
+        },
       });
     } catch {
       // Skip unreadable summary file
@@ -1613,10 +1656,191 @@ async function startServer() {
     res.json({ ok: true, total: 0 });
   });
 
+  const crashLogPath = path.resolve(MATCHES_DATA_DIR, 'server-crash.log');
+  const writeCrashLog = (kind: string, err: unknown) => {
+    try {
+      fs.mkdirSync(MATCHES_DATA_DIR, { recursive: true });
+      const msg = err instanceof Error ? err.stack ?? err.message : String(err);
+      fs.appendFileSync(crashLogPath, `[${new Date().toISOString()}] ${kind}: ${msg}\n`);
+    } catch {
+      // ignore logging error
+    }
+  };
+  process.on('unhandledRejection', (reason) => {
+    console.error('[unhandledRejection]', reason);
+    writeCrashLog('unhandledRejection', reason);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('[uncaughtException]', err);
+    writeCrashLog('uncaughtException', err);
+    process.exit(1);
+  });
+
+  const writeMatchCheckpoint = (matchId: string, payload: MatchCheckpointPayload): void => {
+    const safeId = sanitizeMatchId(matchId);
+    if (!safeId) return;
+    fs.mkdirSync(CHECKPOINTS_DIR, { recursive: true });
+    const targetPath = path.join(CHECKPOINTS_DIR, `${safeId}.json`);
+    const tmpPath = `${targetPath}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
+    fs.renameSync(tmpPath, targetPath);
+  };
+
+  const loadMatchCheckpoint = (matchId: string): MatchCheckpointPayload | null => {
+    const safeId = sanitizeMatchId(matchId);
+    if (!safeId) return null;
+    const targetPath = path.join(CHECKPOINTS_DIR, `${safeId}.json`);
+    if (!fs.existsSync(targetPath)) return null;
+    try {
+      return JSON.parse(fs.readFileSync(targetPath, 'utf8')) as MatchCheckpointPayload;
+    } catch {
+      return null;
+    }
+  };
+
+  const deleteMatchCheckpoint = (matchId: string): void => {
+    const safeId = sanitizeMatchId(matchId);
+    if (!safeId) return;
+    const targetPath = path.join(CHECKPOINTS_DIR, `${safeId}.json`);
+    try {
+      if (fs.existsSync(targetPath)) {
+        fs.unlinkSync(targetPath);
+      }
+    } catch {
+      // ignore deletion error
+    }
+  };
+
+  const findSavedMatchFile = (matchId: string): SavedMatchFileInfo | null => {
+    const safeId = sanitizeMatchId(matchId);
+    if (!safeId || !fs.existsSync(MATCHES_DIR)) return null;
+    const suffix = `_${safeId}.json`;
+    const fileName = fs.readdirSync(MATCHES_DIR).find((f) => f.endsWith(suffix));
+    if (!fileName) return null;
+    const filePath = path.join(MATCHES_DIR, fileName);
+    try {
+      const stat = fs.statSync(filePath);
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
+        winner?: 'village' | 'werewolf' | 'fox';
+        totalDays?: number;
+        winReason?: string;
+        logs?: unknown[];
+      };
+      return {
+        filePath,
+        fileName,
+        sizeBytes: stat.size,
+        logCount: Array.isArray(parsed.logs) ? parsed.logs.length : undefined,
+        winner: parsed.winner ?? null,
+        totalDays: typeof parsed.totalDays === 'number' ? parsed.totalDays : null,
+        winReason: typeof parsed.winReason === 'string' ? parsed.winReason : null,
+      };
+    } catch {
+      return { filePath, fileName };
+    }
+  };
+
+  const buildBatchRunnerDeps = (): BatchRunnerDeps => ({
+    getProviderStatus,
+    getProviderHealth: getProviderHealthSnapshot,
+    getModels: async () => {
+      const [openrouter, nvidia] = await Promise.all([
+        fetchOpenRouterFreeModels(),
+        fetchNvidiaModels(),
+      ]);
+      return {
+        cloudflare: CURATED_CLOUDFLARE_MODELS,
+        openrouter,
+        nvidia,
+        google: CURATED_GOOGLE_MODELS,
+      };
+    },
+    saveBatchSummary: (snapshot) =>
+      writeBatchSummaryFile(snapshot as unknown as { jobId: string } & Record<string, unknown>),
+    saveMatchCheckpoint: writeMatchCheckpoint,
+    loadMatchCheckpoint,
+    deleteMatchCheckpoint,
+    findSavedMatchFile,
+    getModelPlayCounts: () =>
+      countModelAppearances(
+        loadServerMatches() as ReadonlyArray<{
+          source?: string;
+          players?: ReadonlyArray<{ provider?: string; modelId?: string }>;
+        }>
+      ),
+    saveMatchFile: (entry) => {
+      const validated = validateMatchEntry(entry);
+      if (!validated) {
+        throw new Error('保存データの形式検証に失敗しました。');
+      }
+      const filePath = writeSingleMatchFile(validated);
+      let sizeBytes: number | undefined;
+      try {
+        sizeBytes = fs.statSync(filePath).size;
+      } catch {
+        sizeBytes = undefined;
+      }
+      return {
+        filePath,
+        sizeBytes,
+        logCount: Array.isArray(validated.logs) ? validated.logs.length : entry.logs.length,
+      };
+    },
+    callTurn: async ({ provider, modelId, systemPrompt, userPrompt, validTargetIds, requiresTarget }) => {
+      try {
+        const upstream =
+          provider === 'cloudflare'
+            ? await callCloudflareWorkersAi(modelId, systemPrompt, userPrompt)
+            : provider === 'nvidia'
+              ? await callNvidiaNim(modelId, systemPrompt, userPrompt)
+              : provider === 'google'
+                ? await callGoogleAiStudio(modelId, systemPrompt, userPrompt)
+                : await callOpenRouter(modelId, systemPrompt, userPrompt);
+
+        const parsed = parseAiTurnOutput(upstream.text, validTargetIds, requiresTarget);
+        recordProviderSuccess(provider);
+        return { ok: true, result: parsed };
+      } catch (err) {
+        const e = err as Error & {
+          code?: string;
+          status?: number;
+          rateLimited?: boolean;
+          dailyLimit?: boolean;
+          resetAt?: number | null;
+        };
+        const isTimeout = e.name === 'TimeoutError' || e.name === 'AbortError';
+        const rawStatus = typeof e.status === 'number' ? e.status : 502;
+        const statusCode = rawStatus >= 400 && rawStatus < 600 ? rawStatus : 502;
+        const dailyLimit = Boolean(e.dailyLimit);
+        const rateLimited =
+          dailyLimit ||
+          Boolean(e.rateLimited) ||
+          statusCode === 429 ||
+          e.code === 'OR_HTTP_429' ||
+          e.code === 'CF_HTTP_429' ||
+          e.code === 'NV_HTTP_429' ||
+          e.code === 'GM_HTTP_429';
+        const safeMessage = isTimeout
+          ? `${provider} の応答がタイムアウトしました。`
+          : e.message || 'AIモデル呼び出しに失敗しました。';
+        recordProviderFailure(provider, {
+          errorCode: isTimeout ? 'TIMEOUT' : e.code ?? 'UPSTREAM_ERROR',
+          message: safeMessage,
+          rateLimited,
+          dailyLimit,
+          resetAt: e.resetAt ?? null,
+        });
+        return { ok: false, message: safeMessage, rateLimited, dailyLimit };
+      }
+    },
+  });
+
   const batchManager = new BatchSimulationManager();
-  const latestSavedJob = loadLatestBatchSummary();
-  if (latestSavedJob) {
-    batchManager.restoreSnapshot(latestSavedJob as unknown as Parameters<BatchSimulationManager['restoreSnapshot']>[0]);
+  const latestSavedJob = loadLatestBatchSummary() as BatchJobSnapshot | null;
+  const pendingAutoResumeJob =
+    latestSavedJob && shouldAutoResumeJob(latestSavedJob) ? latestSavedJob : null;
+  if (latestSavedJob && !pendingAutoResumeJob) {
+    batchManager.restoreSnapshot(latestSavedJob);
   }
 
   app.get('/api/simulations/current', (_req, res) => {
@@ -1628,9 +1852,11 @@ async function startServer() {
   });
 
   app.get('/api/simulations/history', (_req, res) => {
+    const activeSnap = batchManager.getSnapshot();
+    const activeRunningId = activeSnap?.status === 'running' ? activeSnap.jobId : null;
     res.json({
       ok: true,
-      items: listBatchSummaries(),
+      items: listBatchSummaries(activeRunningId),
     });
   });
 
@@ -1666,89 +1892,7 @@ async function startServer() {
 
   app.post('/api/simulations/start', async (req, res) => {
     const config = validateBatchConfig(req.body);
-    const result = await batchManager.start(config, {
-      getProviderStatus,
-      getProviderHealth: getProviderHealthSnapshot,
-      getModels: async () => {
-        const [openrouter, nvidia] = await Promise.all([
-          fetchOpenRouterFreeModels(),
-          fetchNvidiaModels(),
-        ]);
-        return {
-          cloudflare: CURATED_CLOUDFLARE_MODELS,
-          openrouter,
-          nvidia,
-          google: CURATED_GOOGLE_MODELS,
-        };
-      },
-      saveBatchSummary: (snapshot) =>
-        writeBatchSummaryFile(snapshot as unknown as { jobId: string } & Record<string, unknown>),
-      saveMatchFile: (entry) => {
-        const validated = validateMatchEntry(entry);
-        if (!validated) {
-          throw new Error('保存データの形式検証に失敗しました。');
-        }
-        const filePath = writeSingleMatchFile(validated);
-        let sizeBytes: number | undefined;
-        try {
-          sizeBytes = fs.statSync(filePath).size;
-        } catch {
-          sizeBytes = undefined;
-        }
-        return {
-          filePath,
-          sizeBytes,
-          logCount: Array.isArray(validated.logs) ? validated.logs.length : entry.logs.length,
-        };
-      },
-      callTurn: async ({ provider, modelId, systemPrompt, userPrompt, validTargetIds, requiresTarget }) => {
-        try {
-          const upstream =
-            provider === 'cloudflare'
-              ? await callCloudflareWorkersAi(modelId, systemPrompt, userPrompt)
-              : provider === 'nvidia'
-                ? await callNvidiaNim(modelId, systemPrompt, userPrompt)
-                : provider === 'google'
-                  ? await callGoogleAiStudio(modelId, systemPrompt, userPrompt)
-                  : await callOpenRouter(modelId, systemPrompt, userPrompt);
-
-          const parsed = parseAiTurnOutput(upstream.text, validTargetIds, requiresTarget);
-          recordProviderSuccess(provider);
-          return { ok: true, result: parsed };
-        } catch (err) {
-          const e = err as Error & {
-            code?: string;
-            status?: number;
-            rateLimited?: boolean;
-            dailyLimit?: boolean;
-            resetAt?: number | null;
-          };
-          const isTimeout = e.name === 'TimeoutError' || e.name === 'AbortError';
-          const rawStatus = typeof e.status === 'number' ? e.status : 502;
-          const statusCode = rawStatus >= 400 && rawStatus < 600 ? rawStatus : 502;
-          const dailyLimit = Boolean(e.dailyLimit);
-          const rateLimited =
-            dailyLimit ||
-            Boolean(e.rateLimited) ||
-            statusCode === 429 ||
-            e.code === 'OR_HTTP_429' ||
-            e.code === 'CF_HTTP_429' ||
-            e.code === 'NV_HTTP_429' ||
-            e.code === 'GM_HTTP_429';
-          const safeMessage = isTimeout
-            ? `${provider} の応答がタイムアウトしました。`
-            : e.message || 'AIモデル呼び出しに失敗しました。';
-          recordProviderFailure(provider, {
-            errorCode: isTimeout ? 'TIMEOUT' : e.code ?? 'UPSTREAM_ERROR',
-            message: safeMessage,
-            rateLimited,
-            dailyLimit,
-            resetAt: e.resetAt ?? null,
-          });
-          return { ok: false, message: safeMessage, rateLimited, dailyLimit };
-        }
-      },
-    });
+    const result = await batchManager.start(config, buildBatchRunnerDeps());
 
     if (!result.ok) {
       res.status(result.status).json({ ok: false, message: result.message });
@@ -1914,6 +2058,23 @@ async function startServer() {
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, '0.0.0.0', () => {
     console.log(`Server listening on http://localhost:${port}`);
+    if (pendingAutoResumeJob) {
+      setTimeout(() => {
+        void batchManager
+          .resume(pendingAutoResumeJob, buildBatchRunnerDeps())
+          .then((res) => {
+            if (res.ok) {
+              console.log(`[batch] Auto-resumed job ${pendingAutoResumeJob.jobId}`);
+            } else {
+              console.warn(`[batch] Auto-resume skipped: ${res.message}`);
+            }
+          })
+          .catch((err) => {
+            console.error('[batch] Auto-resume error:', err);
+            writeCrashLog('autoResume', err);
+          });
+      }, 500);
+    }
   });
 }
 
